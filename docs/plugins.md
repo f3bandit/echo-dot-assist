@@ -1474,7 +1474,7 @@ that this press is not a login.
 
 *As built (2026-11-21, phase 4): proposals.* `PROPOSE` needs `net.server` and names a host row one of its entries
 names (what the owner then confirms is "the server you enter", nothing wider); the value is an IPv4 address written
-a.b.c.d, private or link-local, not the Echo's own; one per row at a time, a minute apart (`BUSY`); the same as the
+a.b.c.d, on the home network (`LOCAL4`), not the Echo's own; one per row at a time, a minute apart (`BUSY`); the same as the
 row's value changes nothing.  Kept in memory beside the plugin's entry (a restart of hassmic forgets it: the plugin
 proposes again), in the log as a private line, on the card as a row "Found <address>: For "<label>". Use it?" with
 "Use it" and "No" (`POST /api/plugins/<id>/propose` "take|drop <row> <value>"); "Use it" writes the row as the
@@ -1660,7 +1660,7 @@ What the broker checks, before the firewall would (each row a capability of its 
 | Manifest entry | Allowed destination |
 |---|---|
 | `"to": "setting:<name>"` | the host the **owner** wrote into that setting (4.3), resolved by the broker at `CONNECT`, local or not; ports as listed or from an `int` setting |
-| `"to": "lan"` | unicast private and link-local addresses (`LOCAL4` without multicast and broadcast), given as addresses, never as names; ports as listed, `"any"` is flagged in the index |
+| `"to": "lan"` | unicast addresses of the home network (`LOCAL4` without multicast and broadcast: the private and link-local ranges, and any network `lockdown.sh` adds), given as addresses, never as names; ports as listed, `"any"` is flagged in the index |
 | `"to": "any"` | any address or name; made with `net_socket` |
 | `"udp": count` | no destination: `UDP_OPEN` |
 | `"discover": { "udp": port, "to": "broadcast" \| "<group>" }` | `BROADCAST`; answers come to the bound socket (a broadcast's answer is no reply to conntrack, as `lyrion.c` found) |
@@ -1699,7 +1699,7 @@ nothing for `lan`. A plugin with `lan` or `setting:` cannot spell data into DNS 
   broadcast, an address of the Echo's own or its networks' broadcast (`getifaddrs`), an address the kernel does not
   route as unicast out of an interface other than loopback (`RTM_GETROUTE`: a "local" route delivers an address no
   interface has to the Echo itself over lo; N5), port 5555; and a socket whose own address is the server's once
-  connected. A private or link-local address gets a plain socket (the firewall holds it to local addresses), any other
+  connected. An address of the home network (`LOCAL4`) gets a plain socket (the firewall holds it to local addresses), any other
   a `net_socket` one (group 3990): the owner entered it. One deadline for a request, 10 s for its lookup and every
   address its name has (it was 10 s an address); a request whose process ended meanwhile is dropped unworked
   (`pnet_live`). The lookup is within that deadline too: `getaddrinfo` has none of its own (20 s and more for a name
@@ -1732,7 +1732,7 @@ nothing for `lan`. A plugin with `lan` or `setting:` cannot spell data into DNS 
   (`load_once`, `load_each`), checked by `wrong()` (the chain as loaded, its jump first in INPUT).  One chain, not
   rules in `keep`: `keep` is stock's rules as they must be, and a rule of ours inserted into INPUT would be appended
   after stock's accept by `missing`.  IPv4 only, as every plugin socket.
-- **Where it sends.** `UDP_PEER` and `SENDTO` to a private or link-local unicast address, never the Echo's own, a
+- **Where it sends.** `UDP_PEER` and `SENDTO` to a unicast address of the home network (`LOCAL4`), never the Echo's own, a
   network's broadcast, loopback or port 5555 (the firewall holds a plain socket to local addresses in any case; the
   broker refuses first), and only one the kernel routes as unicast out of an interface that is not loopback
   (`pnet_address_ok`, as for `CONNECT`: a "local" route made an address no interface has the Echo's own, and a
@@ -1778,7 +1778,7 @@ nothing for `lan`. A plugin with `lan` or `setting:` cannot spell data into DNS 
   was the capability's bit for exactly this): the capability checked by kind in the broker (`messages.def`'s column
   says `net.server|net.lan|net.internet`), the entry by its place in that capability's list, the port one the entry
   lists or any but 5555 for `"any"` (0 only for an entry of one port), the host the plugin's own: for `net.lan` an
-  IPv4 address written `a.b.c.d` (as written, no zeros in front: `ip_text`) that is private or link-local
+  IPv4 address written `a.b.c.d` (as written, no zeros in front: `ip_text`) that is on the home network (`LOCAL4`)
   (`pnet_local`), refused (`DENIED`) before any socket otherwise, a name included: no lookup, so nothing a plugin of
   the network chooses goes into a DNS query, as for `setting:` above; for `net.internet` a host name or an address as
   a host row takes one (`ps_host_name_ok`), resolved by the worker as the owner's server is, and never an address on
