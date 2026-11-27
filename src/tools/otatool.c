@@ -83,7 +83,11 @@ static int pack(int argc, char **argv)     /* SECRET VERSION OUT FILE[:MODE]... 
         uint8_t *data = slurp(path, &len);
         if (!data || !name_ok(base)) { fprintf(stderr, "otatool: cannot pack %s\n", path); return 1; }
         int hl = snprintf(hdr, sizeof hdr, "file %s %o %zu\n", base, mode, len);
-        if (n + hl + len + 16 > cap) { cap = (n + hl + len + 16) * 2; out = realloc(out, cap); if (!out) return 1; }
+        if (n + hl + len + 16 > cap) {
+            uint8_t *grown = realloc(out, (n + hl + len + 16) * 2);
+            if (!grown) { fprintf(stderr, "otatool: out of memory packing %s\n", path); free(out); free(data); return 1; }
+            out = grown; cap = (n + hl + len + 16) * 2;
+        }
         memcpy(out + n, hdr, hl); n += hl; memcpy(out + n, data, len); n += len; free(data);
     }
     memcpy(out + n, "end\n", 4); n += 4;

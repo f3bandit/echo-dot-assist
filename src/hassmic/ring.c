@@ -713,9 +713,12 @@ static void emit(struct gen *g, const char *name, const struct buf *b)
         snprintf(file, sizeof file, "%s/%d.%s.animation_bin", g->dir ? g->dir : "", idx, nm);
         p = bin.p; n = bin.n;
     } else snprintf(file, sizeof file, "%s/%s", g->dir ? g->dir : "", name);
-    if (g->dir && (!(f = fopen(file, "w")) || fwrite(p, 1, n, f) != n || fclose(f))) {
-        if (f) fclose(f);
-        fprintf(stderr, "ring: cannot write %s: %s\n", file, strerror(errno)); g->failed = 1;
+    if (g->dir) {
+        /* closed once, whichever step fails: an fclose that fails (the last of the data not flushed) has closed it
+         * all the same, and a second one is undefined */
+        int bad = !(f = fopen(file, "w")) || fwrite(p, 1, n, f) != n, e = errno;
+        if (f && fclose(f) && !bad) { bad = 1; e = errno; }
+        if (bad) { fprintf(stderr, "ring: cannot write %s: %s\n", file, strerror(e)); g->failed = 1; }
     }
     free(bin.p);
 }
