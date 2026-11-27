@@ -1773,10 +1773,7 @@ static void answer(struct plug *p, uint32_t id, int err)
  * on a PC).  Never 0/8, loopback, multicast, a network's broadcast or the Echo's own (as plugin_net.c refuses them for
  * CONNECT: behind the Echo's own address and loopback are hassmic's ports and Amazon's daemons), never port 5555,
  * never DNS's 53 or 853 */
-static int private4(uint32_t a)
-{
-    return (a & 0xff000000u) == 0x0a000000u || (a & 0xfff00000u) == 0xac100000u || (a & 0xffff0000u) == 0xc0a80000u || (a & 0xffff0000u) == 0xa9fe0000u;
-}
+static int private4(uint32_t a) { return pnet_local(htonl(a)); }       /* (host order here; lockdown.sh's LOCAL4) */
 static int udp_dest_ok(uint32_t a, unsigned port)
 {
     /* (nor DNS's ports, PS_PORT_RELAY: the router's forwarder asks the internet for what a datagram there names) */
@@ -1794,24 +1791,31 @@ static int udp_dest_ok(uint32_t a, unsigned port)
     return ok && pnet_address_ok(htonl(a), (uint16_t)port);
 }
 
+/* per network of lockdown.sh's LOCAL4 (pnet_local_nets): the IPv4 header's source, masked, compared; a match jumps
+ * to the last instruction (keep), none falls through to the one before it (drop).  F has room for 3 * PNET_LOCAL_MAX
+ * + 2; the count */
+static int local_filter(struct sock_filter *f)
+{
+    const struct pnet_net *nets; int n = pnet_local_nets(&nets), k = 0;
+    for (int i = 0; i < n; i++) {
+        f[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)SKF_NET_OFF + 12);
+        f[k++] = (struct sock_filter)BPF_STMT(BPF_ALU | BPF_AND | BPF_K, nets[i].mask);
+        f[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, nets[i].net, (unsigned char)(3 * (n - i) - 2), 0);
+    }
+    f[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, 0);
+    f[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, 0xffffffffu);
+    return k;
+}
+
 /* The second wall of net.udp's "reachable from your network" (the firewall's rule in lockdown.sh is the first, and
  * the only one that holds before the packet reaches the Echo's stack): a socket filter that drops every datagram
- * whose source is not a private or link-local address, locked (SO_LOCK_FILTER) so that nobody takes it off; the
+ * whose source is not on the home network (lockdown.sh's LOCAL4), locked (SO_LOCK_FILTER) so that nobody takes it off; the
  * plugin could not anyway (its setsockopt is held to three options, sdk/filter.def).  On a PC, where the tests run
  * without the firewall, it is all there is */
 static int private_only(int fd)
 {
-    static struct sock_filter f[] = {
-        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)SKF_NET_OFF + 12),         /* the IPv4 header's source */
-        BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0xff000000u), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0x0a000000u, 7, 0),
-        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)SKF_NET_OFF + 12),
-        BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0xfff00000u), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0xac100000u, 4, 0),
-        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)SKF_NET_OFF + 12),
-        BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0xffff0000u), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0xc0a80000u, 1, 0),
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0xa9fe0000u, 0, 1),
-        BPF_STMT(BPF_RET | BPF_K, 0xffffffffu),
-        BPF_STMT(BPF_RET | BPF_K, 0) };
-    struct sock_fprog prog = { sizeof f / sizeof f[0], f }; int one = 1;
+    struct sock_filter f[3 * PNET_LOCAL_MAX + 2]; int k = local_filter(f), one = 1;
+    struct sock_fprog prog = { (unsigned short)k, f };
     if (setsockopt(fd, SOL_SOCKET, SO_ATTACH_FILTER, &prog, sizeof prog)) return -1;
 #ifdef SO_LOCK_FILTER
     setsockopt(fd, SOL_SOCKET, SO_LOCK_FILTER, &one, sizeof one);           /* Linux 3.9: every Echo's kernel has it */

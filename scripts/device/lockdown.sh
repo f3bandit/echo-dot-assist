@@ -34,7 +34,10 @@
 # speaks IPv4, so nothing of ours is lost.
 # Does not cover the seconds between Wi-Fi association at boot and this script: block the device's MAC at the router as
 # well if "never" has to be strict.
-LOCAL4="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 224.0.0.0/4 255.255.255.255/32"
+# LOCAL4 is the one list of what counts as the home network: the build reads its unicast part into hassmic too
+# (Makefile LOCAL4_NETS, plugin_net.c pnet_local), so the plugins' net.lan / net.udp reach the same networks the
+# firewall lets through.  200.200.200.0/24 is this home's LAN (a public range used privately).
+LOCAL4="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 200.200.200.0/24 224.0.0.0/4 255.255.255.255/32"
 LOCAL6="fe80::/10 fc00::/7 ff02::/16"
 KSRC=; for d in $LOCAL4; do case $d in 224.*|255.*) ;; *) KSRC="$KSRC $d";; esac; done   # unicast: Kiosk Satellite's sources
 NET_GID=3990

@@ -4,9 +4,13 @@ apkcert.py, setup's step, kiosk-install.sh), on the PC with stand-ins for Androi
 
 Both are root's scripts on the Echo, with paths under /data: the text is cut out and those paths moved to a temporary
 folder.  Rule text as "iptables -S" prints it, since `wrong()` compares it word for word."""
-import hashlib, json, os, shutil, stat, struct, subprocess, sys, tempfile
+import hashlib, json, os, re, shutil, stat, struct, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# the home network as lockdown.sh lists it (LOCAL4 without multicast and broadcast): each port rule is written once per
+# network, so the counts below follow that list rather than a number of its own
+LAN = [d for d in re.search(r'^LOCAL4="(.*)"$', open(os.path.join(ROOT, "scripts/device/lockdown.sh")).read(), re.M).group(1).split()
+       if not d.startswith(("224.", "255."))]
 PKG = "me.jxl.kiosk_satellite"
 fails = 0
 
@@ -92,8 +96,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("then everything the plugins' users 6900-6907 own, then lo", rules[1:10] == plug + ["-A hassmic_out -o lo -j RETURN"], rules[:11])
     # plugins' own UDP ports (net.udp, net.discover; docs/plugins.md 4.6): private and link-local sources, then nothing
     pin = [r for r in rules if r.startswith("-A hassmic_in")]
-    check("plugins' ports: a private or link-local source passes, any other is dropped", pin == ["-A hassmic_in -s 10.0.0.0/8 -j RETURN", "-A hassmic_in -s 172.16.0.0/12 -j RETURN",
-          "-A hassmic_in -s 192.168.0.0/16 -j RETURN", "-A hassmic_in -s 169.254.0.0/16 -j RETURN", "-A hassmic_in -j DROP"], pin)
+    check("plugins' ports: a private or link-local source passes, any other is dropped", pin == [f"-A hassmic_in -s {d} -j RETURN" for d in LAN] + ["-A hassmic_in -j DROP"], pin)
     check("... for UDP 28940-28999 on the network's interface, the jump worded as iptables -S prints it",
           "jump:INPUT -i wlan0 -p udp -m udp --dport 28940:28999 -j hassmic_in" in o, [r for r in rules if r.startswith("jump:")])
     o = lockdown(tmp, CONF, "arbitration_mode=kiosk\n", LIST)
@@ -179,7 +182,7 @@ with tempfile.TemporaryDirectory() as tmp:
             if os.path.exists(f"{tmp}/{j}"): os.unlink(f"{tmp}/{j}")
         state(True)
         o = firewall(tmp, f"{load}; wrong && echo RIGHT")
-        check(f"{name}: installed, ports and uid in, and the check agrees", "RIGHT" in o and len(ports()) == 8 and UID_RULE in rules(), o + str(rules()))
+        check(f"{name}: installed, ports and uid in, and the check agrees", "RIGHT" in o and len(ports()) == 2 * len(LAN) and UID_RULE in rules(), o + str(rules()))
         check(f"{name}: no port rule in IPv6", "--dport 2324" not in open(tmp + "/ip6tables.json").read())
         r0 = [r for r in rules() if r.startswith("-A INPUT ")][:2]
         check(f"{name}: what a plugin's port sends the Echo itself, then the plugins' ports' chain: jumped to first in INPUT",
@@ -217,7 +220,7 @@ with tempfile.TemporaryDirectory() as tmp:
         check(f"{name}: uninstalled, ports and uid out, and the check agrees", "RIGHT" in o and not ports() and UID_RULE not in rules(), o + str(ports()))
         state(True, "kiosk_internet=off\n")
         o = firewall(tmp, f"{load}; wrong && echo RIGHT")
-        check(f"{name}: internet off, ports in, uid out", "RIGHT" in o and len(ports()) == 8 and UID_RULE not in rules(), o)
+        check(f"{name}: internet off, ports in, uid out", "RIGHT" in o and len(ports()) == 2 * len(LAN) and UID_RULE not in rules(), o)
         state(True)
         o = firewall(tmp, "wrong || echo NOTICED")
         check(f"{name}: internet on again noticed", "NOTICED" in o, o)
@@ -260,11 +263,11 @@ with tempfile.TemporaryDirectory() as tmp:
     o = lockdown(tmp, CONF, "kiosk_dlna=on\n", LIST)
     d = dlna_rules(o)
     check("on: the renderer's port from private addresses", "-A INPUT -s 192.168.0.0/16 -i wlan0 -p tcp -m tcp --dport 2326 -j ACCEPT" in d
-          and len([r for r in d if "--dport 2326" in r]) == 4, o)
+          and len([r for r in d if "--dport 2326" in r]) == len(LAN), o)
     check("on: loopback, another uid, out of range: none of them", not any(f"--dport {p}" in r for r in d for p in (2325, 2327, 2328, 8080)), o)
-    check("on: SSDP to the multicast group only, from private addresses", SSDP in d and len([r for r in d if "1900" in r]) == 4
+    check("on: SSDP to the multicast group only, from private addresses", SSDP in d and len([r for r in d if "1900" in r]) == len(LAN)
           and not any("1900" in r and "-d 239.255.255.250/32" not in r for r in d) and "224.0.0.0/4 -d" not in o, o)
-    check("on: its fixed ports as before", o.count("--dport 2324 ") == 4 and o.count("--dport 6053 ") == 4, o)
+    check("on: its fixed ports as before", o.count("--dport 2324 ") == len(LAN) and o.count("--dport 6053 ") == len(LAN), o)
     check("off by default: nothing of the renderer", dlna_rules(lockdown(tmp, CONF, "", LIST)) == [])
     check("off: nothing of the renderer", dlna_rules(lockdown(tmp, CONF, "kiosk_dlna=off\n", LIST)) == [])
     o = lockdown(tmp, CONF, "kiosk_dlna=on\n", "com.other 10001 0 /x default 3003\n")
@@ -297,7 +300,7 @@ with tempfile.TemporaryDirectory() as tmp:
     prefs(2326)
     o = lockdown(tmp, CONF, "kiosk_dlna=on\n", LIST)
     check("prefs: the renderer's port alone, not the voice chime's 2329 nor the intercom's", [r for r in dlna_rules(o) if "tcp" in r]
-          == sorted(f"-A INPUT -s {d} -i wlan0 -p tcp -m tcp --dport 2326 -j ACCEPT" for d in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"))
+          == sorted(f"-A INPUT -s {d} -i wlan0 -p tcp -m tcp --dport 2326 -j ACCEPT" for d in LAN)
           and "--dport 40123" not in o, o)
     check("prefs: read as the app's own user", open(tmp + "/runas.log").read().split("\n")[0] == "u0_a42 10042", open(tmp + "/runas.log").read())
     proc(tmp, tcp=[("00000000", 8200, 10042), ("00000000", 2329, 10042)]); prefs(8200)
@@ -336,7 +339,7 @@ with tempfile.TemporaryDirectory() as tmp:
             if os.path.exists(f"{tmp}/{j}"): os.unlink(f"{tmp}/{j}")
         cfg("kiosk_dlna=on\n"); proc(tmp, tcp=[(ANY6, 2326, 10042)], udp=[(ANY6, 1900, 10042)])
         o = firewall(tmp, f"{load}; wrong && echo RIGHT")
-        check(f"{name}: renderer in, and the check agrees", "RIGHT" in o and len(ours()) == 8, o + str(ours()))
+        check(f"{name}: renderer in, and the check agrees", "RIGHT" in o and len(ours()) == 2 * len(LAN), o + str(ours()))
         check(f"{name}: nothing of it in IPv6", "1900" not in open(tmp + "/ip6tables.json").read())
         proc(tmp, tcp=[(ANY6, 2327, 10042)], udp=[(ANY6, 1900, 10042)])
         o = firewall(tmp, "wrong || echo NOTICED")
@@ -361,7 +364,7 @@ with tempfile.TemporaryDirectory() as tmp:
         cfg("")
         o = firewall(tmp, f"wrong || echo NOTICED; {load}; wrong && echo RIGHT")
         check(f"{name}: setting off: out, its fixed ports kept", "NOTICED" in o and "RIGHT" in o and ours() == []
-              and len([r for r in json.load(open(tmp + "/iptables.json"))["rules"] if "--dport 2324 " in r]) == 4, o)
+              and len([r for r in json.load(open(tmp + "/iptables.json"))["rules"] if "--dport 2324 " in r]) == len(LAN), o)
         cfg("kiosk_dlna=on\n"); firewall(tmp, load)
         with open(tmp + "/system/packages.list", "w") as f: f.write("")
         o = firewall(tmp, f"wrong || echo NOTICED; {load}; wrong && echo RIGHT")

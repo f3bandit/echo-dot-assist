@@ -44,4 +44,8 @@ int pnet_address_ok(uint32_t addr, uint16_t port);
 /* a private or link-local address (lockdown.sh's LOCAL4 without multicast and broadcast): the firewall lets a plain
  * socket of hassmic's reach it; anything else needs the group the firewall lets out (net.c net_socket) */
 int pnet_local(uint32_t addr);
+/* those networks themselves (host order, the net already masked): the socket filter of net.udp (plugin.c) */
+#define PNET_LOCAL_MAX 15
+struct pnet_net { uint32_t net, mask; };
+int pnet_local_nets(const struct pnet_net **nets);
 #endif

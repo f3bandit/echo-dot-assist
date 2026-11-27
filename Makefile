@@ -136,10 +136,20 @@ INSTALL_METHOD := $(shell sed -n 's/^INSTALL=\([a-z0-9-]*\).*/\1/p' devices/$(DE
 # Whether root's netwatch roams between access points (scripts/device/roam.sh): where it stops the model's wifisvc
 # (device.conf WIFI_SERVICE); the settings page lists the switch there only
 WIFI_ROAMING := $(if $(shell sed -n 's/^WIFI_SERVICE=\([a-z]\)/\1/p' devices/$(DEVICE)/device.conf 2>/dev/null),1,0)
+# The home network (plugin_net.c pnet_local): lockdown.sh's LOCAL4, its unicast part, so that what the plugins may
+# reach and what the firewall lets through stay one list
+LOCAL4_NETS := $(filter-out 224.% 255.%,$(shell sed -n 's/^LOCAL4="\(.*\)"$$/\1/p' scripts/device/lockdown.sh))
+ifeq ($(LOCAL4_NETS),)
+$(error LOCAL4_NETS: no LOCAL4="..." line in scripts/device/lockdown.sh)
+endif
+ifneq ($(shell printf '%s\n' $(LOCAL4_NETS) | grep -cvE '^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$$'),0)
+$(error LOCAL4_NETS "$(LOCAL4_NETS)": a.b.c.d/n each (scripts/device/lockdown.sh LOCAL4))
+endif
+LOCAL4_DEF := -DLOCAL4_NETS='"$(LOCAL4_NETS)"'
 DEFS    := -DVERSION='"$(VERSION)"' -DBUILD='"$(BUILD)"' -DBUILD_TIME='"$(BUILD_TIME)"' -DREPO='"$(UPDATE_REPO)"' \
            -DPLUGIN_INDEX='"$(PLUGIN_INDEX)"' -DPLUGINS_PUB='"$(PLUGINS_PUB_HEX)"' -DPLUGINS_PUB2='"$(PLUGINS_PUB2_HEX)"' -DPLUGINS_LEAST_INDEX=$(PLUGINS_LEAST_INDEX)LL \
            -DPLUGINS_LEAST_REVOKED=$(PLUGINS_LEAST_REVOKED)LL -DBUILD_EPOCH=$(BUILD_EPOCH)LL $(if $(RELEASE),-DRELEASE) \
-           -DINSTALL_METHOD='"$(INSTALL_METHOD)"' -DWIFI_ROAMING=$(WIFI_ROAMING)
+           -DINSTALL_METHOD='"$(INSTALL_METHOD)"' -DWIFI_ROAMING=$(WIFI_ROAMING) $(LOCAL4_DEF)
 # sdk/: the plugins' wire format (plugmsg.h), the same file their client library has
 CFLAGS  := -O2 -Wall -Wextra -fPIE -Isrc/include -Isdk $(DEFS)
 LDFLAGS := -pie -fuse-ld=lld -Wl,--allow-shlib-undefined -Wl,--unresolved-symbols=ignore-in-shared-libs
@@ -498,10 +508,10 @@ unit-plugin_index:
 PLUGIN_HARNESS := src/hassmic/plugin_store.c src/hassmic/plugin_index.c src/hassmic/plugin_net.c src/hassmic/logread.c src/hassmic/net.c src/hassmic/hash.c src/hassmic/json.c src/hassmic/statefile.c src/third_party/monocypher.c $(BOARD) src/hassmic/volcurve.c src/hassmic/call.c src/hassmic/micgain.c -lopus
 unit-plugin_broker: build/scopes_demo/plugmsg.h
 	@mkdir -p build
-	cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Isdk -Isrc/hassmic -Isrc/include tests/unit/plugin_broker_test.c $(PLUGIN_HARNESS) -lm -lpthread -o build/plugin_broker_test
+	cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all $(LOCAL4_DEF) -Isdk -Isrc/hassmic -Isrc/include tests/unit/plugin_broker_test.c $(PLUGIN_HARNESS) -lm -lpthread -o build/plugin_broker_test
 	build/plugin_broker_test
 	@# as a later hassmic's (the start and the versions only): a value of call 2 to a plugin of call 1 goes as its fallback
-	cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -DSCOPES_DEMO -Ibuild/scopes_demo -Isdk -Isrc/hassmic -Isrc/include tests/unit/plugin_broker_test.c $(PLUGIN_HARNESS) -lm -lpthread -o build/plugin_broker_demo_test
+	cc -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -DSCOPES_DEMO -Ibuild/scopes_demo $(LOCAL4_DEF) -Isdk -Isrc/hassmic -Isrc/include tests/unit/plugin_broker_test.c $(PLUGIN_HARNESS) -lm -lpthread -o build/plugin_broker_demo_test
 	build/plugin_broker_demo_test
 # The broker's message() fed whatever a plugin could send (docs/plugins.md 6), by libFuzzer under ASan and UBSan for
 # FUZZ_SECS: not one of `make unit` (a minute, and it wants clang with libFuzzer).  What it finds stays in
@@ -509,7 +519,7 @@ unit-plugin_broker: build/scopes_demo/plugmsg.h
 FUZZ_SECS ?= 60
 unit-plugfuzz:
 	@mkdir -p build/plugfuzz-corpus
-	clang -O1 -g -Wall -Wextra -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -Isdk -Isrc/hassmic -Isrc/include tests/unit/plugfuzz.c $(PLUGIN_HARNESS) -lm -lpthread -o build/plugfuzz
+	clang -O1 -g -Wall -Wextra -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all $(LOCAL4_DEF) -Isdk -Isrc/hassmic -Isrc/include tests/unit/plugfuzz.c $(PLUGIN_HARNESS) -lm -lpthread -o build/plugfuzz
 	PLUGFUZZ_SEEDS=build/plugfuzz-corpus build/plugfuzz -max_total_time=$(FUZZ_SECS) -max_len=8192 -close_fd_mask=3 -print_final_stats=1 -artifact_prefix=build/plugfuzz-crash- build/plugfuzz-corpus
 # the log as a plugin with log.read gets it (logread.c): what is left out and blanked, the cursor across rotations;
 # and the log's real writers (log_private, log_sealed, clock.c's reader) with sentinels that must not come through

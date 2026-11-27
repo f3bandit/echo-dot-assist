@@ -85,7 +85,37 @@ static int in(uint32_t a, const char *net, int bits)
     return (a & mask) == (n.s_addr & mask);
 }
 
-int pnet_local(uint32_t a) { return in(a, "10.0.0.0", 8) || in(a, "172.16.0.0", 12) || in(a, "192.168.0.0", 16) || in(a, "169.254.0.0", 16); }
+/* The home network: lockdown.sh's LOCAL4 without multicast and broadcast, read from it by the Makefile (LOCAL4_NETS),
+ * so that what a plugin may reach and what the firewall lets through are one list */
+#ifndef LOCAL4_NETS
+#error "LOCAL4_NETS: the unicast part of lockdown.sh's LOCAL4 (Makefile)"
+#endif
+static struct pnet_net local4[PNET_LOCAL_MAX];
+static int nlocal4;
+static pthread_once_t local4_once = PTHREAD_ONCE_INIT;
+
+static void local4_load(void)
+{
+    char list[] = LOCAL4_NETS, *save = NULL;
+    for (char *t = strtok_r(list, " ", &save); t && nlocal4 < PNET_LOCAL_MAX; t = strtok_r(NULL, " ", &save)) {
+        char *slash = strchr(t, '/'); struct in_addr n; long bits;
+        if (!slash) continue;
+        *slash = 0; bits = strtol(slash + 1, NULL, 10);
+        if (bits < 1 || bits > 32 || inet_pton(AF_INET, t, &n) != 1) { fprintf(stderr, "plugins: LOCAL4 %s/%s: not a network, left out\n", t, slash + 1); continue; }
+        local4[nlocal4].mask = ~0u << (32 - bits);
+        local4[nlocal4].net = ntohl(n.s_addr) & local4[nlocal4].mask;
+        nlocal4++;
+    }
+}
+
+int pnet_local_nets(const struct pnet_net **nets) { pthread_once(&local4_once, local4_load); *nets = local4; return nlocal4; }
+
+int pnet_local(uint32_t a)
+{
+    const struct pnet_net *n; int k = pnet_local_nets(&n); uint32_t h = ntohl(a);
+    for (int i = 0; i < k; i++) if ((h & n[i].mask) == n[i].net) return 1;
+    return 0;
+}
 
 /* How the kernel routes A (RTM_GETROUTE, as `ip route get`): 1 unicast out of an interface that is not loopback, 0
  * anything else (local, broadcast, unreachable, ... or over lo), and 0 when it cannot be asked: what is not known to

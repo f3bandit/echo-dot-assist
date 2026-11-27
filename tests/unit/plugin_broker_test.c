@@ -902,6 +902,31 @@ int main(void)
               && !pnet_address_ok(inet_addr("255.255.255.255"), 514) && !pnet_address_ok(inet_addr("10.0.0.9"), 5555) && pnet_address_ok(inet_addr("10.0.0.9"), 514) == routed
               && pnet_local(inet_addr("192.168.1.2")) && pnet_local(inet_addr("169.254.0.1")) && !pnet_local(inet_addr("8.8.8.8")) && !pnet_local(inet_addr("172.32.0.1")),
               "the addresses no plugin reaches whatever its entry (loopback, 0/8, multicast, broadcast, port 5555); what counts as local"); }
+      /* what counts as local is lockdown.sh's LOCAL4 (LOCAL4_NETS): each of its networks, nothing beside them; and the
+       * socket filter of net.udp (local_filter) keeps a datagram from exactly those, run here as the kernel would */
+      { const struct pnet_net *nets; int n = pnet_local_nets(&nets), all = n > 0;
+        char list[] = LOCAL4_NETS, *save = NULL; int listed = 0;
+        for (char *t = strtok_r(list, " ", &save); t; t = strtok_r(NULL, " ", &save)) {
+            char a[32]; snprintf(a, sizeof a, "%.*s", (int)strcspn(t, "/"), t); listed++;
+            all &= pnet_local(inet_addr(a));
+        }
+        CHECK(all && n == listed, "every network of lockdown.sh's LOCAL4 is local (LOCAL4_NETS), all of them read");
+        CHECK(pnet_local(inet_addr("200.200.200.7")) == (strstr(LOCAL4_NETS, "200.200.200.0/24") != NULL) && !pnet_local(inet_addr("200.200.201.1")),
+              "the home's 200.200.200.0/24 local as LOCAL4 lists it, the next /24 not");
+        struct sock_filter f[3 * PNET_LOCAL_MAX + 2]; int k = local_filter(f), good = 1;
+        const char *src[] = { "10.1.2.3", "172.16.9.9", "192.168.1.2", "169.254.0.1", "200.200.200.7", "8.8.8.8", "172.32.0.1", "200.200.201.1", "127.0.0.1" };
+        for (size_t s = 0; s < sizeof src / sizeof src[0]; s++) {
+            uint32_t ip = ntohl(inet_addr(src[s])), A = 0, keep = 0;
+            for (int pc = 0; pc < k; pc++) {
+                const struct sock_filter *x = &f[pc];
+                if (x->code == (BPF_LD | BPF_W | BPF_ABS)) A = ip;
+                else if (x->code == (BPF_ALU | BPF_AND | BPF_K)) A &= x->k;
+                else if (x->code == (BPF_JMP | BPF_JEQ | BPF_K)) pc += A == x->k ? x->jt : x->jf;
+                else if (x->code == (BPF_RET | BPF_K)) { keep = x->k; break; }
+            }
+            if (!keep != !pnet_local(inet_addr(src[s]))) { printf("     (the filter %s a datagram from %s)\n", keep ? "keeps" : "drops", src[s]); good = 0; }
+        }
+        CHECK(good && k <= 3 * PNET_LOCAL_MAX + 2, "net.udp's socket filter keeps a datagram from exactly the local networks"); }
       /* the log: from the start, filtered, with a cursor; a send that does not fit is sent again from the same place */
       snprintf(logp, sizeof logp, "%s/boot.log", h_dir); setenv("HASSMIC_LOG", logp, 1);
       lf = fopen(logp, "w");
