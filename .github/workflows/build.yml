@@ -204,6 +204,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0
+      # a fork (f3bandit's): GitHub does not copy tags into a fork, and the checks above count every release, so
+      # Gamer92000's tags come from there (a fork's own releases are tagged here as ever)
+      - name: Upstream's release tags (a fork)
+        if: github.repository != 'Gamer92000/echo-dot-assist'
+        run: git fetch --no-tags https://github.com/Gamer92000/echo-dot-assist.git '+refs/tags/v*:refs/tags/v*'
       # uv fetches Python and installs the wheels in parallel.  No cache: setup-uv prunes downloaded wheels from it in
       # CI anyway, since PyPI is as fast as restoring them.
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0 (no major-version tags (v10) exist)
@@ -258,6 +263,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0                # the released build is built from its tag
+      # a fork (f3bandit's): GitHub does not copy tags into a fork, and the checks above count every release, so
+      # Gamer92000's tags come from there (a fork's own releases are tagged here as ever)
+      - name: Upstream's release tags (a fork)
+        if: github.repository != 'Gamer92000/echo-dot-assist'
+        run: git fetch --no-tags https://github.com/Gamer92000/echo-dot-assist.git '+refs/tags/v*:refs/tags/v*'
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
         with:
           python-version: '3.13'        # .venv; Home Assistant's own venv asks for 3.14 (--setup)
@@ -300,6 +310,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0
+      # a fork (f3bandit's): GitHub does not copy tags into a fork, and the checks above count every release, so
+      # Gamer92000's tags come from there (a fork's own releases are tagged here as ever)
+      - name: Upstream's release tags (a fork)
+        if: github.repository != 'Gamer92000/echo-dot-assist'
+        run: git fetch --no-tags https://github.com/Gamer92000/echo-dot-assist.git '+refs/tags/v*:refs/tags/v*'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           path: build
@@ -396,6 +411,8 @@ jobs:
           # deleted on GitHub go here too (--prune --prune-tags, finding 5 of a review of 61e3d8e): the way out of two
           # releases that carried a version otherwise is to delete one, and a checkout that kept it fails as before
           git fetch --prune --prune-tags --tags --force origin
+          # (a fork: the prune took Gamer92000's tags away again, the step above put them in)
+          if [ "$GITHUB_REPOSITORY" != Gamer92000/echo-dot-assist ]; then git fetch --no-tags https://github.com/Gamer92000/echo-dot-assist.git '+refs/tags/v*:refs/tags/v*'; fi
           python3 tools/mkplugmsg.py --released
           if [ "$PRERELEASE" = true ]; then flags="--prerelease --latest=false" title="$VERSION (beta)"; else flags="--latest" title=$VERSION; fi
           gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$title" --notes-file notes.md $flags
