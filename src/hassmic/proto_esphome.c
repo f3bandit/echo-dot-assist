@@ -72,6 +72,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <stdarg.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/uio.h>
@@ -617,6 +618,45 @@ static void send_sensor(int key, float v)   /* lock held */
  * subscribes and when it is set; auto brightness itself works the same. */
 static float sent_lux = NAN; static int sent_level = -1; static time_t sent_at, level_at;     /* lock held */
 
+/* The API trace (state/api-trace.log, the one before it .1): every connection, where from, the first time each kind
+ * of message came on it (ms after it opened) and how it ended (how long, states/actions/voice assistant subscribed).
+ * Kept apart from boot.log (which wraps within hours) to see what Home Assistant did on a reconnect: did it list,
+ * subscribe to states, to the voice assistant.  Pings and audio left out; 256 KB a file */
+static pthread_mutex_t trace_lock = PTHREAD_MUTEX_INITIALIZER;
+static void api_trace(const char *fmt, ...)
+{
+    char path[300], line[512]; const char *d = getenv("HASSMIC_STATE");
+    snprintf(path, sizeof path, "%s/api-trace.log", d ? d : "/data/local/hassmic/state");
+    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); struct tm tm; gmtime_r(&ts.tv_sec, &tm);
+    int n = (int)strftime(line, sizeof line, "%Y-%m-%d %H:%M:%S", &tm);
+    n += snprintf(line + n, sizeof line - n, ".%03ldZ ", ts.tv_nsec / 1000000);
+    va_list ap; va_start(ap, fmt); vsnprintf(line + n, sizeof line - n, fmt, ap); va_end(ap);
+    pthread_mutex_lock(&trace_lock);
+    struct stat st;
+    if (!stat(path, &st) && st.st_size > 256 * 1024) { char old[310]; snprintf(old, sizeof old, "%s.1", path); rename(path, old); }
+    FILE *f = fopen(path, "a");
+    if (f) { fprintf(f, "%s\n", line); fclose(f); }
+    pthread_mutex_unlock(&trace_lock);
+}
+
+static const char *msg_name(unsigned t)
+{
+    switch (t) {
+    case HELLO_REQ: return "hello"; case CONNECT_REQ: return "connect"; case DISCONNECT_REQ: return "disconnect";
+    case DEVICE_INFO_REQ: return "device_info"; case LIST_ENTITIES_REQ: return "list_entities";
+    case SUBSCRIBE_STATES: return "subscribe_states"; case SUBSCRIBE_HA_ACTIONS: return "subscribe_actions";
+    case SUBSCRIBE_HA_STATES: return "subscribe_ha_states"; case HA_STATE: return "ha_state"; case GET_TIME_RESP: return "time";
+    case EXECUTE_SERVICE: return "execute_action"; case SUBSCRIBE_VA: return "subscribe_voice_assistant";
+    case VA_RESPONSE: return "va_response"; case VA_EVENT: return "va_event"; case VA_TIMER_EVENT: return "va_timer_event";
+    case VA_ANNOUNCE: return "announce"; case VA_CONFIG_REQ: return "va_config"; case VA_SET_CONFIG: return "va_set_config";
+    case SET_KEY_REQ: return "set_key"; case DEVICE_CAPS_REQ: return "device_caps"; case SENDSPIN_TOKEN_REQ: return "sendspin_token";
+    case LIGHT_COMMAND: return "light_command"; case NUMBER_COMMAND: return "number_command"; case SELECT_COMMAND: return "select_command";
+    case SWITCH_COMMAND: return "switch_command"; case BUTTON_COMMAND: return "button_command"; case MEDIA_PLAYER_COMMAND: return "media_player_command";
+    case UPDATE_COMMAND: return "update_command"; case BLE_SUBSCRIBE: return "ble_subscribe"; case BLE_SCANNER_SET_MODE: return "ble_scanner_mode";
+    default: return NULL;
+    }
+}
+
 /* Home Assistant linked, its voice assistant not: it subscribes as it sets the satellite up on every connect, but
  * after an Echo's update or a reload it has been seen to connect, list everything, subscribe to states and actions,
  * and never subscribe the voice assistant (the wake word then finds "a client is linked, no voice assistant running",
@@ -645,6 +685,7 @@ static void *va_watch_thread(void *arg)
                 if (clients[i].fd >= 0 && clients[i].states && clients[i].actions && now - clients[i].since >= wait) {
                     fprintf(stderr, "voice assistant: Home Assistant linked %lld s without subscribing it, closing its "
                             "link for a reconnect\n", (now - clients[i].since) / 1000);
+                    api_trace("c%d closing: linked %lld s, voice assistant never subscribed", i, (now - clients[i].since) / 1000);
                     shutdown(clients[i].fd, SHUT_RDWR);
                     last = now;
                     break;
@@ -2378,7 +2419,7 @@ static int noise_handshake(int fd, int slot, unsigned char *buf)
 
 static void serve(int fd)
 {
-    unsigned char *buf = malloc(1 << 16), *pt = malloc(1 << 16), pre; uint32_t len, type, cap = 1 << 16; int slot = -1, n = 0, enc = 0;
+    unsigned char *buf = malloc(1 << 16), *pt = malloc(1 << 16), pre; uint32_t len, type, cap = 1 << 16; int slot = -1, n = 0, enc = 0; int traced = 0;
     if (!buf || !pt) { free(buf); free(pt); return; }
     pthread_mutex_lock(&core_lock);
     { static int loaded; if (!loaded) { loaded = 1; have_light = !isnan(core_lux()); have_auto = core_led_has_auto(); settings_load(); key_load();
@@ -2405,6 +2446,15 @@ static void serve(int fd)
         goto done;
     }
     fprintf(stderr, "client connected (%d, %s)\n", n + 1, enc ? (keyed ? "encrypted" : "zero-PSK, to set the key") : "plaintext");
+    char peer[INET6_ADDRSTRLEN] = "?";
+    { struct sockaddr_storage sa; socklen_t sl = sizeof sa;
+      if (!getpeername(fd, (struct sockaddr *)&sa, &sl)) {
+          if (sa.ss_family == AF_INET) inet_ntop(AF_INET, &((struct sockaddr_in *)&sa)->sin_addr, peer, sizeof peer);
+          else if (sa.ss_family == AF_INET6) inet_ntop(AF_INET6, &((struct sockaddr_in6 *)&sa)->sin6_addr, peer, sizeof peer);
+      } }
+    long long t0 = mono_ms(); unsigned char seen[256] = { 0 }; unsigned long msgs = 0;
+    api_trace("c%d %s connected (%s)", slot, peer, enc ? (keyed ? "encrypted" : "zero-PSK") : "plaintext");
+    traced = 1;
 
     for (int first = 1;; first = 0) {
         const unsigned char *msg = buf;
@@ -2422,7 +2472,20 @@ static void serve(int fd)
             if (len > cap) { unsigned char *nb = realloc(buf, len); if (!nb) break; buf = nb; cap = len; msg = buf; }
             if (len && read_full(fd, buf, len) != (ssize_t)len) break;
         }
+        msgs++;
+        if (type < 256 && !seen[type] && type != PING_REQ && type != VA_AUDIO) {
+            seen[type] = 1; const char *nm = msg_name(type);
+            if (nm) api_trace("c%d +%lld ms %s", slot, mono_ms() - t0, nm);
+            else api_trace("c%d +%lld ms type %u", slot, mono_ms() - t0, type);
+        }
         if (!handle(type, msg, len)) break;
+    }
+    if (traced) {
+        pthread_mutex_lock(&core_lock);
+        int st = clients[slot].states, ac = clients[slot].actions, va = va_fd == fd;
+        pthread_mutex_unlock(&core_lock);
+        api_trace("c%d %s closed after %lld s, %lu messages: states %s, actions %s, voice assistant %s", slot, peer,
+                  (mono_ms() - t0) / 1000, msgs, st ? "yes" : "no", ac ? "yes" : "no", va ? "yes" : "no");
     }
 
 done:

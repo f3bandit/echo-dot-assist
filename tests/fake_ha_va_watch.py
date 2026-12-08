@@ -72,6 +72,15 @@ async def main():
         check(ok._connection is not None and ok._connection.is_connected, "Home Assistant with its voice assistant: kept")
         check(dbg._connection is not None and dbg._connection.is_connected, "a client that is not Home Assistant: kept")
         await dbg.disconnect(); await ok.disconnect()
+        await asyncio.sleep(0.5)
+        trace = open(os.path.join(state, "api-trace.log")).read()
+        print(trace)
+        check(" 127.0.0.1 connected (plaintext)" in trace and "ms subscribe_states" in trace and "ms subscribe_actions" in trace,
+              "the API trace: each connection, where from, and what came on it")
+        check("closing: linked" in trace and "voice assistant never subscribed" in trace, "the API trace: the close and why")
+        check("ms subscribe_voice_assistant" in trace and "voice assistant yes" in trace and "voice assistant no" in trace,
+              "the API trace: how each ended (voice assistant subscribed or not)")
+        check("ping" not in trace, "the API trace: no pings")
     finally:
         proc.terminate(); proc.wait()
     print("FAILED" if check.failed else "all good")
