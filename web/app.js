@@ -104,6 +104,7 @@ const ICONS = {
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/>',
   bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
   screen: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  thermo: '<path d="M14 14.8V4.5a2 2 0 0 0-4 0v10.3a4 4 0 1 0 4 0z"/><path d="M12 10v6"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   sparkle: '<path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7-4.7-1.8 4.7-1.8z"/><path d="M19 15l.8 2.2 2.2.8-2.2.8L19 21l-.8-2.2-2.2-.8 2.2-.8z"/>',
   music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
@@ -283,7 +284,7 @@ const HELP = {
   bluetooth_announcement_language: { help: 'The language of those sentences. Home Assistant does not tell the Echo which language your voice assistant speaks, so pick the one that matches its voice.' },
   sendspin_unpaired: { help: 'Lets any Music Assistant server on the network play here without pairing. Off: only a server given this Echo\'s "Sendspin pairing token" (a diagnostic entity in Home Assistant) may play.' },
   https_verify: { help: 'Whether the Echo checks the certificate of a Home Assistant that serves HTTPS itself. Home Assistant then gives the Echo https:// addresses for its spoken replies and announcements, usually its external URL. On (the default): the Echo plays them only from a server whose certificate a known authority signed for that very name, as a browser would. A self-signed certificate, or one that does not name the address Home Assistant gives out, is refused: replies stay silent and the log says why. Off: any certificate is taken, so someone on your network could pass the Echo audio of their own instead of Home Assistant\'s. The same goes for a Music Assistant given as https:// or wss:// (Music, Music Assistant on the screen). Plain http:// addresses are not affected.' },
-  internet_time: { help: 'A Dot has no battery for its clock: after every power cut it starts at 1970, and only Home Assistant sets it, over the ESPHome link, within seconds of connecting. Over Wyoming, or while Home Assistant cannot reach the Echo, nothing does, and then every certificate looks "not yet valid": online updates, the plugin index, Download from Amazon, https:// media and Music Assistant over https:// fail, and the log counts seconds since start. On: the Echo asks an NTP server (pool.ntp.org, or the one under Time server) whenever Home Assistant has not given it the time since it started, and again every 6 hours. Home Assistant\'s time always wins: once it comes, nothing else is asked. NTP has no signature, so someone on the network path to the server could set the Echo\'s clock wrong, and with it which certificates count as valid; Home Assistant\'s time comes over its encrypted link. The plugin index keeps going by Home Assistant\'s time alone. Off by default. The Echo needs to reach the server on UDP port 123.',
+  internet_time: { help: 'A Dot has no battery for its clock: after every power cut it starts at 1970, and only Home Assistant sets it, over the ESPHome link once it has given the Echo its encryption key (Home Assistant 2026.8 and later do that by themselves), within seconds of connecting. Over Wyoming, or while Home Assistant cannot reach the Echo, nothing does, and then every certificate looks "not yet valid": online updates, the plugin index, Download from Amazon, https:// media and Music Assistant over https:// fail, and the log counts seconds since start. On: the Echo asks an NTP server (pool.ntp.org, or the one under Time server) whenever Home Assistant has not given it the time since it started, and again every 6 hours. Home Assistant\'s time always wins: once it comes, nothing else is asked. NTP has no signature, so someone on the network path to the server could set the Echo\'s clock wrong, and with it which certificates count as valid; Home Assistant\'s time comes over its encrypted link. The plugin index keeps going by Home Assistant\'s time alone. Off by default. The Echo needs to reach the server on UDP port 123.',
     status: () => { const c = state.clock; if (!c || !c.on) return null;
       return c.state === 'failed' ? h('div', { class: 'callout bad' }, icon('warn'), h('p', {}, 'No time from the server: ', h('code', {}, c.error)))
         : c.state === 'ha' ? h('p', { class: 'help' }, 'Home Assistant gave the time: nothing is asked of the server.')
@@ -454,6 +455,8 @@ const HELP = {
   ultrasound_motion: { icon: 'wave', ha: ['Ultrasound motion', 'Ultrasound detection range', 'Ultrasound detection sensitivity'], help: 'Uses the Echo\'s built-in ultrasonic motion detector (USPD) through the stock audio pipeline. Emits inaudible ultrasound from the speaker and listens for reflections on the microphones to report motion in Home Assistant. It sees the room in front of the Echo, not behind walls: Wi-Fi motion sees the way to your router instead, and both can be on.' },
   ultrasound_motion_range: { parent: 'ultrasound_motion', help: 'How far from the Echo ultrasound motion detection reaches.' },
   ultrasound_motion_sensitivity: { parent: 'ultrasound_motion', help: 'How easily movement triggers ultrasound motion detection.' },
+  audio_jack: { icon: 'speaker', ha: ['Audio jack'], help: 'Tells Home Assistant whether a plug is in the Echo\'s 3.5 mm jack: on while one is, off while none is. For automations, such as moving the music to another speaker when the cable comes out. It only reports: with a plug in the Echo plays through the jack, not its speaker, whether this is on or off. ESPHome only.' },
+  ambient_temperature: { icon: 'thermo', ha: ['Ambient temperature'], help: 'The room\'s temperature in °C, for automations. Amazon\'s own temperature service works it out from the sensor on the Echo\'s top board, the board\'s heat and how hard the Echo is working, so the Echo\'s own warmth is taken out. It changes slowly: the service reads every 15 seconds, and Home Assistant gets every change it would show (it shows tenths of a degree). ESPHome only.' },
   ring_live: { icon: 'sparkle', ha: ['Light ring LED 1 to 12', 'Light ring design', 'the actions light_ring_frame, light_ring_animation, light_ring_design and light_ring_stop'],
     help: 'The Echo draws its light ring itself, from Home Assistant: any colour on any LED, up to 30 pictures a second. "Light ring" then shows its exact colour instead of the nearest of a set, fades when it changes, and has more effects: Breathe, Color loop, Comet, Wave, Sparkle, Fire, and six that move with the music the Echo plays (Music beat, spectrum, VU meter, orbit, drums, aurora): the Echo hears the beat, the drums and left and right itself, and keeps time with what you hear. Over it lie twelve lights, one per LED (LED 1 is where the volume starts, turned by "Light ring rotation"), and over those an animation: your own frames from an action, or a design of yours, which "Light ring design" in Home Assistant and "Show on the Echo" here play at once, without Apply. The Echo plays animations itself, so they run smoothly whatever Home Assistant does meanwhile. The Echo\'s own lights always come first: listening, thinking, replies, timers, volume and mute show as set on this page, and your lights come back after them. Never brighter than the Echo\'s own lights at the ring\'s brightness ("LED brightness", auto included).',
     note: 'Only on an Echo Dot 3, Echo Dot 2, Echo 2 or Echo Dot 5, and only after an update that lets hassmic draw the ring (the Echo restarts it by itself).' },
@@ -550,6 +553,8 @@ const SUB = {
   ultrasound_motion: 'Built-in ultrasonic motion sensor',
   ultrasound_motion_range: 'How far ultrasound detection reaches',
   ultrasound_motion_sensitivity: 'How easily movement triggers detection',
+  ambient_temperature: 'The room\'s temperature, for automations',
+  audio_jack: 'Whether a plug is in the 3.5 mm jack',
   ring_live: 'Any colour on any LED from Home Assistant, your designs at once',
   light_sensor: 'The room\'s light in lux, for automations',
   bluetooth_proxy: 'Home Assistant hears Bluetooth devices near the Echo',
@@ -1743,6 +1748,10 @@ function renderAttention() {
   // Sources (issue #175): where updates and plugins come from, while not the project's: on every page, yellow for a
   // server of the owner's, red for a key of the owner's or no signature check
   if (state && state.sources && state.sources.level) box.append(sourcesCallout(state.sources));
+  // Home Assistant before 2026.8 sends the encryption key over plaintext, which the Echo refuses (issue #310): on every
+  // page, as the clock, plugins' entities and Music Assistant's pairing all wait for that key (above the clock's
+  // warning, which points up to it)
+  if (state && state.ha_key && state.ha_key.refused) box.append(keyCallout());
   // The clock (sntp.c, discussion #268): nobody set it since the Echo started, past a grace time: on every page, as
   // certificates fail everywhere without it
   if (state && state.clock && state.clock.warn) box.append(clockCallout(state.clock));
@@ -3745,15 +3754,33 @@ const CLOCK_LOSES = ['Online updates, the plugin index and Download from Amazon:
 
 function clockCallout(c) {
   const server = c.server || c.default;
+  // Home Assistant connected without having given the Echo its key: its time does not count (proto_esphome.c ask_time:
+  // the clock decides which certificates are taken, so only the keyed link may move it)
+  const k = state && state.ha_key, linked = !((state && state.warnings) || []).some((t) => /Home Assistant is not connected/.test(t));
+  const why = k && k.refused ? 'Home Assistant is connected, but its time sets the clock only over the encrypted link, and this Home Assistant is too old to give the Echo its encryption key (see above). '
+    : k && k.keyed === 0 && linked ? 'Home Assistant is connected, but its time sets the clock only over the encrypted link, and it has not given the Echo its encryption key yet. '
+    : 'It has no battery for its clock and gets the time from Home Assistant, which has not given it since the Echo started (over Wyoming it never does). ';
   return h('div', { class: 'callout bad big' }, icon('warn'), h('div', { class: 'grow' },
     h('p', {}, h('b', {}, 'This Echo does not know the time.')),
-    h('p', {}, !c.on ? 'It has no battery for its clock and gets the time from Home Assistant, which has not given it since the Echo started (over Wyoming it never does). '
+    h('p', {}, !c.on ? why
       : c.state === 'failed' ? ['Time from the internet is on, but ', h('code', {}, server), ' gave none: ', h('code', {}, c.error), '. ']
       : ['Time from the internet is on: asking ', h('code', {}, server), '. '],
       'Until it has the time, these do not work:'),
     h('ul', {}, CLOCK_LOSES.map((t) => h('li', {}, t))),
     h('p', {}, h('a', { href: '#/system/internet_time' }, c.on ? 'Time from the internet' : 'Turn on time from the internet'),
       c.on ? [' · ', h('a', { href: '#/system/time-server' }, 'Time server')] : null)));
+}
+
+// Home Assistant before 2026.8 gives an ESPHome device its key over the plaintext link (anyone on the network could
+// read it); the Echo takes it only over an encrypted one, as Home Assistant 2026.8 and later send it (issue #310)
+function keyCallout() {
+  return h('div', { class: 'callout' }, icon('warn'), h('div', { class: 'grow' },
+    h('p', {}, h('b', {}, 'Home Assistant could not give this Echo its encryption key.')),
+    h('p', {}, 'Home Assistant older than 2026.8 sends the key unencrypted, where anyone on the network could read it, and the Echo refuses it that way. ',
+      'Voice works, but the link stays unencrypted and Home Assistant\'s time does not set the Echo\'s clock (online updates, the plugin index and Download from Amazon need that clock). ',
+      'Plugins\' switches and actions and Music Assistant\'s pairing token wait for the key too.'),
+    h('p', {}, 'Update Home Assistant to 2026.8 or later: it gives the key by itself at its next connection. Or set a key by hand over adb, as the user guide\'s "The encryption key" says. ',
+      'Until then ', h('a', { href: '#/system/internet_time' }, 'Time from the internet'), ' can set the clock.')));
 }
 
 let timeCtl;            // paints the Time card's rows (renderSystem)

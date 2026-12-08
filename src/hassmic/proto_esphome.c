@@ -106,6 +106,8 @@
 #include "update.h"
 #include "wifirssi.h"
 #include "ultrasound.h"
+#include "ambtemp.h"
+#include "jack.h"
 #include "wifimotion.h"
 #include "net.h"
 #include "netio.h"
@@ -174,7 +176,7 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PHONE_STATE, KEY_PHONE_CALLER, KEY_PHONE_DEVICE, KEY_PHONE_ANSWER, KEY_PHONE_END, KEY_PHONE_HERE, KEY_PHONE_SERVICE,
        KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
-       KEY_WIFI_SIGNAL,
+       KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK,
        /* the ring's alerts (ringalert.h), this fork's: keys of their own, out of the way of upstream's next ones */
        KEY_RING_ALERT_SVC = 0x3f000001, KEY_RING_TIMER_SVC, KEY_RING_TIMERS_CLEAR, KEY_RING_ALERT_STATE };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
@@ -191,8 +193,9 @@ enum { SVC_BOOL = 0, SVC_INT = 1, SVC_STRING = 3 };
  * client that subscribed to the voice assistant (first come, first served - also like the firmware). */
 #define MAX_CLIENTS 4
 /* lock held.  enc: Noise frames (tx is used under the lock, rx by the client's reader only); keyed: with the device key;
- * actions: runs Home Assistant actions for us */
-static struct { int fd, states, enc, keyed, ble, ble_free, ble_user, actions, ha_states; long long since; struct noise_cs tx, rx; } clients[MAX_CLIENTS] = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } };
+ * actions: runs Home Assistant actions for us; plain_key: sent the key over plaintext, refused (key_refused);
+ * since: when it came (the voice assistant watch) */
+static struct { int fd, states, enc, keyed, ble, ble_free, ble_user, actions, ha_states, plain_key; long long since; struct noise_cs tx, rx; } clients[MAX_CLIENTS] = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } };
 static int va_fd = -1;                  /* lock held: voice assistant subscriber */
 static __thread int reply_fd = -1;      /* the client whose request this thread is handling */
 static int cancelled;                   /* lock held: the user cancelled the run; its events are dropped.  2: a new run
@@ -501,6 +504,12 @@ static void send_setting(int key)       /* lock held */
         break;
     case KEY_ULTRASOUND_SENS:
         if (ultrasound_present()) { pb_str(&b, 2, ultrasound_level_names[ultrasound_sensitivity(-1)]); send_state(SELECT_STATE, &b); }
+        break;
+    case KEY_AMBIENT_TEMP:              /* unknown while switched off or before first reading */
+        if (ambtemp_present()) { float c = ambtemp_celsius(); pb_float(&b, 2, isnan(c) ? 0.0f : c); pb_uint(&b, 3, isnan(c)); send_state(SENSOR_STATE, &b); }
+        break;
+    case KEY_AUDIO_JACK:                /* unknown while switched off, before the first look and without the device */
+        if (jack_present()) { int j = jack_state(); pb_uint(&b, 2, j > 0); pb_uint(&b, 3, j < 0); send_state(BINARY_SENSOR_STATE, &b); }
         break;
     case KEY_TIMER_RINGING: pb_uint(&b, 2, core_timers_ringing(NULL, 0) > 0); send_state(BINARY_SENSOR_STATE, &b); break;
     case KEY_TIMER_NAMES: { PB(t, 320); char names[288]; core_timers_ringing(names, sizeof names);
@@ -862,6 +871,8 @@ static int listed(int key)
     case KEY_WIFI_MOTION: case KEY_WIFI_MOTION_SENS: return wifimotion_present() && settings_on("wifi_motion");
     case KEY_WIFI_SIGNAL: return wifirssi_present() && settings_on("wifi_signal");
     case KEY_ULTRASOUND_MOTION: case KEY_ULTRASOUND_RANGE: case KEY_ULTRASOUND_SENS: return ultrasound_present() && settings_on("ultrasound_motion");
+    case KEY_AMBIENT_TEMP: return ambtemp_present() && settings_on("ambient_temperature");
+    case KEY_AUDIO_JACK: return jack_present() && settings_on("audio_jack");
     case KEY_LED_AUTO: return have_auto;
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
@@ -1073,6 +1084,17 @@ static void send_setting_entities(void)
           pb_str(&b, 3, "Ultrasound detection sensitivity"); pb_str(&b, 5, "mdi:tune");
           for (int i = 0; i < ULTRASOUND_LEVELS; i++) pb_str(&b, 6, ultrasound_level_names[i]);
           pb_uint(&b, 8, 1); send_msg(LIST_SELECT, &b); }
+    }
+    /* Ambient room temperature (ambtemp.c): Echo 4th gen's atsd/AMBTEMP virtual sensor */
+    if (listed(KEY_AMBIENT_TEMP)) {
+        PB(b, 192); pb_str(&b, 1, "ambient_temperature"); pb_fixed32(&b, 2, KEY_AMBIENT_TEMP);
+        pb_str(&b, 3, "Ambient temperature"); pb_str(&b, 5, "mdi:thermometer"); pb_str(&b, 6, "°C");
+        pb_uint(&b, 7, 1); pb_str(&b, 9, "temperature"); pb_uint(&b, 10, 1); send_msg(LIST_SENSOR, &b);
+    }
+    /* The audio jack (jack.c): whether a plug is in the 3.5 mm jack */
+    if (listed(KEY_AUDIO_JACK)) {
+        PB(b, 192); pb_str(&b, 1, "audio_jack"); pb_fixed32(&b, 2, KEY_AUDIO_JACK); pb_str(&b, 3, "Audio jack");
+        pb_str(&b, 5, "plug"); send_msg(LIST_BINARY_SENSOR, &b);
     }
     /* The wake word engine is a plugin (plugin.h) and does not listen: it is missing and Amazon's wake word stands in,
      * or it is installed and down and no wake word is heard at all.  For an automation that tells someone: an Echo on
@@ -1706,6 +1728,8 @@ static void adb_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY
 static void wifi_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_WIFI_MOTION); pthread_mutex_unlock(&core_lock); }
 static void wifirssi_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_WIFI_SIGNAL); pthread_mutex_unlock(&core_lock); }
 static void ultrasound_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_ULTRASOUND_MOTION); pthread_mutex_unlock(&core_lock); }
+static void ambtemp_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_AMBIENT_TEMP); pthread_mutex_unlock(&core_lock); }
+static void jack_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_AUDIO_JACK); pthread_mutex_unlock(&core_lock); }
 static void update_changed(void) { pthread_mutex_lock(&core_lock); send_setting(KEY_UPDATE); pthread_mutex_unlock(&core_lock); }
 
 static const struct ble_handler ble_handler = {
@@ -2119,6 +2143,7 @@ static void send_all_settings(void)
         for (int k = KEY_WIFI_MOTION_ON; k <= KEY_WIFI_MOTION_SENS; k++) send_setting(k);
         send_setting(KEY_WIFI_SIGNAL);
         for (int k = KEY_ULTRASOUND_MOTION; k <= KEY_ULTRASOUND_SENS; k++) send_setting(k);
+        send_setting(KEY_AMBIENT_TEMP); send_setting(KEY_AUDIO_JACK);
         send_setting(KEY_UPDATE); send_setting(KEY_WHISPERED); send_setting(KEY_WAKE_ENGINE); send_setting(KEY_MWW_DEPRECATED);
         send_setting(KEY_TIMER_NAMES); send_setting(KEY_TIMER_RINGING);
         send_setting(KEY_NEXT_TIMER_NAME); send_setting(KEY_NEXT_TIMER_LENGTH); send_setting(KEY_NEXT_TIMER);
@@ -2361,7 +2386,13 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         const unsigned char *k = NULL; size_t kl = 0; int ok = 0;
         while (pb_next(&p, end, &f)) if (f.field == 1 && f.data) { k = f.data; kl = f.len; }
         if (c >= 0 && (have_key ? clients[c].keyed : clients[c].enc)) { ok = key_set(k, kl); if (ok && have_key) clients[c].keyed = 1; }
-        else fprintf(stderr, "encryption: key change refused (%s connection)\n", have_key ? "unkeyed" : "plaintext");
+        else if (!have_key && c >= 0 && !clients[c].enc) {
+            /* Home Assistant before 2026.8 (core PR 176144) sends a new key over the plaintext link it has, where anyone
+             * on the network reads it; it never tries the zero-PSK way, so this Echo stays without a key, and its clock
+             * without Home Assistant's time (issue #310).  Kept per link, for the page (key_refused) */
+            if (!clients[c].plain_key) fprintf(stderr, "encryption: key change refused (plaintext connection; Home Assistant before 2026.8 sends the key that way: update it, or set a key by hand)\n");
+            clients[c].plain_key = 1;
+        } else fprintf(stderr, "encryption: key change refused (%s connection)\n", have_key ? "unkeyed" : "plaintext");
         PB(b, 8); pb_uint(&b, 1, ok); send_msg(SET_KEY_RESP, &b);
     } break;
     }
@@ -2427,10 +2458,11 @@ static void serve(int fd)
                                        pthread_create(&t, NULL, light_thread, NULL); pthread_detach(t);
                                        pthread_create(&t, NULL, va_watch_thread, NULL); pthread_detach(t);
                                        adbwifi_start(adb_changed); wifimotion_start(wifi_changed); wifirssi_start(wifirssi_changed);
-                                       ultrasound_start(ultrasound_changed); update_start(update_changed);
+                                       ultrasound_start(ultrasound_changed); ambtemp_start(ambtemp_changed); jack_start(jack_changed);
+                                       update_start(update_changed);
                                        if (core_bluetooth(-1)) { ble_start(&ble_handler); a2dp_start(bt_changed); } } }
     for (int i = 0; i < MAX_CLIENTS; i++) { if (clients[i].fd < 0 && slot < 0) slot = i; n += clients[i].fd >= 0; }
-    if (slot >= 0) { clients[slot].fd = fd; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = 0; clients[slot].since = mono_ms(); if (!n) core_link(1, 0); }
+    if (slot >= 0) { clients[slot].fd = fd; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = clients[slot].plain_key = 0; clients[slot].since = mono_ms(); if (!n) core_link(1, 0); }
     int keyed = have_key;
     pthread_mutex_unlock(&core_lock);
     if (slot < 0) { fprintf(stderr, "client refused: %d connections already\n", MAX_CLIENTS); free(buf); free(pt); return; }
@@ -2491,7 +2523,7 @@ static void serve(int fd)
 done:
 
     pthread_mutex_lock(&core_lock);
-    clients[slot].fd = -1; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = 0; n = 0;
+    clients[slot].fd = -1; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = clients[slot].plain_key = 0; n = 0;
     ble_update();
     if (!ble_subscribers()) {                           /* nobody left to use them */
         int users = 0;
@@ -2624,6 +2656,15 @@ static void phone_changed(void) { send_setting(KEY_PHONE_DEVICE); send_setting(K
 
 static int keyed(void) { return have_key; }            /* lock held */
 
+/* lock held: 1 while a link of Home Assistant's (subscribed to states) is up that sent this Echo its key over
+ * plaintext and was refused: a Home Assistant older than 2026.8, which never gives the key the way it is taken */
+static int key_refused(void)
+{
+    if (have_key) return 0;
+    for (int c = 0; c < MAX_CLIENTS; c++) if (clients[c].fd >= 0 && clients[c].states && clients[c].plain_key) return 1;
+    return 0;
+}
+
 /* lock held: Home Assistant's own addresses, for the radio's ports (radio.c).  With a device key set only the links
  * that hold it (a stranger on the LAN may connect to the API port, but not with the key); before that every link that
  * subscribed to states, which is what Home Assistant's integration does first */
@@ -2644,4 +2685,4 @@ static int peers(uint32_t *addr, int max)
 const struct proto proto_esphome = { "esphome", 26053, 1, serve, start, audio, stop, cancel, played, volume_changed, mute_changed, print_mdns, bt_device,
                                      arb_send, arb_changed, sound, whispered, arb_request, settings_changed, entities_changed, arb_scan,
                                      timers_changed, dropin_changed, dropin_result, button, wake_event, end_audio, reply_cut, plugin_event,
-                                     plugin_entity, music_changed, phone_changed, keyed, peers };
+                                     plugin_entity, music_changed, phone_changed, keyed, peers, key_refused };

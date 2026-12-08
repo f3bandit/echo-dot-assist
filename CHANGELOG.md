@@ -2,6 +2,64 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-08 — Three small fixes found by the tests
+
+- **Deleting microWakeWord models one after the other no longer switches the wake word engine back to Amazon's**
+  while other models are still there: a model deleted while it was being loaded counted as one that does not load.
+- **Light ring live: hassmic stopped right after an LED came on leaves the ring dark**, as it does at any other time.
+- **Echo Show: a light pattern set at the moment the screen's UI was told about it no longer reaches the UI with a
+  negative age.**
+
+## 2026-12-08 — Home Assistant too old to give the encryption key: said, and why the clock is not set
+
+- **Home Assistant older than 2026.8 cannot give the Echo its encryption key** (issue #310): it sends the key
+  unencrypted, which the Echo refuses, and without the key Home Assistant's time does not set the Echo's clock, so
+  online updates and Download from Amazon then fail with certificates "not yet valid". The settings page now says so
+  on every page, and the clock's warning says why the clock is not set. Update Home Assistant to 2026.8 or later, or
+  set a key by hand ([The encryption key](docs/GUIDE.md#the-encryption-key)); Time from the internet sets the clock
+  meanwhile. The README names 2026.8 as the Home Assistant you need.
+
+## 2026-12-08 — Plugins can take connections, announce themselves and keep time
+
+- **Two new plugin capabilities** (issue #206, for an AirPlay receiver as a plugin): *Takes connections from devices
+  on your network* (TCP ports of its own that devices connect to; nothing from outside your network gets through) and
+  *Announces itself on your network, for devices to find* (it shows up in other devices' lists, for example a phone's
+  list of speakers, under a name of its own). Each is a line you accept at install, as every capability; the plugin's
+  card shows its ports, the connections it got and what it announces. Plugin authors: `hm_listen`, `hm_announce`,
+  `hm_withdraw` and the `accepted` callback in the SDK.
+- **A third: *Keeps time with AirPlay 2 speakers and other devices on your network*** (PTP, UDP ports 319 and 320, the
+  ports AirPlay 2's clock needs). Only devices on your network reach them, and the plugin sends from them only to
+  devices on your network. Plugin authors: `hm_ptp_open`, `hm_ptp_send`.
+
+## 2026-12-08 — Switching Wi-Fi and fixed addresses on a network with IPv6
+
+- **On a network with IPv6, switching networks from the settings page no longer goes back with "no address after 30 s"**
+  on an Echo that had its address (pull request #320, issue #319; seen on the Echo Dot 5): IPv6's DHCP and router
+  advertisement events were taken for no lease.  A fixed address set on such a network is no longer taken back for the
+  same reason either.
+
+## 2026-12-07 — Echo Dot 5: a light ring that froze, and Amazon's patterns on the Light ring page
+
+- **Echo Dot 5: the light ring no longer freezes on one frame** (pull request #272). On some units the ring stopped
+  on the first pattern it showed and stayed so until a reboot: identify, brightness and Home Assistant's light
+  changed nothing. The program that drives the ring now runs with the one permission Amazon's own copy has (alarm
+  timers).
+- **Echo Dot 5: the Light ring page shows Amazon's patterns.** Each slot's own pattern, and the ones a design can
+  start from, were dark there: the Dot 5 keeps them in a binary form the page's side did not read (the ring itself
+  always did). They are read now, the volume steps too.
+## 2026-12-07 — Home Assistant knows when a cable is in the audio jack
+
+- **Audio jack** (pull request #286, Features, off by default): on every Echo with a 3.5 mm jack (all but the Echo Dot 5)
+  a binary sensor in Home Assistant that is on while a plug is in the jack and off while none is, for automations such as moving the music to another
+  speaker when the cable comes out. It only reports: with a plug in the Echo plays through the jack, as it always has. Contributed by Mongey.
+
+## 2026-12-07 — The room's temperature in Home Assistant (Echo 4, Echo Dot 5)
+
+- **Ambient temperature** (pull request #287, Features, off by default): on the Echo 4 and the Echo Dot 5 a
+  temperature sensor in Home Assistant, in °C, from Amazon's own temperature service, which takes the Echo's own warmth
+  out of what the sensor on its top board reads. It changes slowly, as a room does, and carries on by itself after a
+  restart of that service.
+
 ## 2026-12-07 — British English: no more "so" in front of the command
 
 - **With "Alexa" and British or Australian English as the language you speak, the end of the wake word no longer

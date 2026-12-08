@@ -5,7 +5,7 @@ the [README](../README.md).
 
 - [Voice](#voice) · [Wake word](#wake-word) · [Several Echos](#several-echos)
 - [Buttons and light ring](#buttons-and-light-ring) · [Music](#music) · [Bluetooth proxy](#bluetooth-proxy) · [Thread and Zigbee](#thread-and-zigbee-echo-4)
-- [In Home Assistant](#in-home-assistant) · [Sound detection](#sound-detection) · [Whisper detection](#whisper-detection) · [Wi-Fi motion](#wi-fi-motion) · [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5)
+- [In Home Assistant](#in-home-assistant) · [Sound detection](#sound-detection) · [Whisper detection](#whisper-detection) · [Wi-Fi motion](#wi-fi-motion) · [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5) · [Ambient temperature](#ambient-temperature-echo-4-and-echo-dot-5) · [Audio jack](#audio-jack)
 - [Settings page](#settings-page) · [Setting up from a phone](#setting-up-from-a-phone) · [Factory reset](#factory-reset)
 - [hassmic.conf](#hassmicconf) · [adb over Wi-Fi](#adb-over-wi-fi) · [ESPHome or Wyoming](#esphome-or-wyoming)
 
@@ -1043,7 +1043,8 @@ whose name may be another country's; that one never sets the language ("Language
 stays in UTC.
 
 **Time from the internet** (System page, card **Time**, off by default): a Dot has no battery for its clock, so after a
-power cut it starts at 1970 until something sets it, and only Home Assistant does, over ESPHome. Over Wyoming, or while
+power cut it starts at 1970 until something sets it, and only Home Assistant does, over ESPHome, once it has given the
+Echo its key ([The encryption key](#the-encryption-key)). Over Wyoming, or while
 Home Assistant cannot reach the Echo, nothing does, and every certificate then looks "not yet valid": online updates,
 the plugin index, Download from Amazon, `https://` media and Music Assistant over `https://` or `wss://` fail, and the
 log counts seconds since start. Switched on, the Echo asks an NTP server for the time whenever Home Assistant has not
@@ -1073,6 +1074,8 @@ Echo announces itself again after 100 s without Home Assistant, then less and le
 | Light sensor (off by default) | Illuminance (the room's light in lux); "LED brightness" then also follows auto brightness, an entry in the logbook every few minutes. Off, it shows only levels you set |
 | Wi-Fi signal (off by default) | Wi-Fi signal (diagnostic, in dBm: around -50 is excellent, -70 fair, under -80 poor): the average of the last minute, read every 10 s: a large change starts to show within 10 to 30 s, a small one within a minute or so, the last dB or two of a change at most a minute later. ESPHome only |
 | [Ultrasound motion](#ultrasound-motion-echo-4-echo-dot-4-and-5) (off by default; Echo 4, Echo Dot 4 and 5) | Ultrasound motion (motion sensor), Ultrasound detection range, Ultrasound detection sensitivity |
+| [Ambient temperature](#ambient-temperature-echo-4-and-echo-dot-5) (off by default; Echo 4, Echo Dot 5) | Ambient temperature (°C) |
+| [Audio jack](#audio-jack) (off by default; every Echo with a 3.5 mm jack: all but the Echo Dot 5) | Audio jack (plug sensor) |
 | [Bluetooth proxy](#bluetooth-proxy) (on by default) | no entities: Home Assistant's Bluetooth scanner for this Echo |
 | Bluetooth audio from phones | Bluetooth pairing |
 | [Playing on a Bluetooth speaker](#playing-on-a-bluetooth-speaker) | Bluetooth speaker search, Play on Bluetooth speaker, Bluetooth speaker, Bluetooth speaker delay |
@@ -1095,6 +1098,32 @@ Echo announces itself again after 100 s without Home Assistant, then less and le
 - Bluetooth announcements and their language, the online updates channel, debug access (adb over Wi-Fi), SoC
   temperature and CPU usage.
 - "Music Assistant without pairing": off by default, so only Sendspin servers paired with the token may play.
+
+### The encryption key
+
+Home Assistant gives the Echo its encryption key by itself, the first time it connects: from then on the link is
+encrypted and only Home Assistant gets in. That needs **Home Assistant 2026.8 or later**, which sends the key over an
+encrypted connection. Older versions send it over the plaintext link, where anyone on the network could read it, and
+the Echo refuses it (issue #310). Voice works all the same, but without the key:
+
+- the link stays unencrypted, and anyone on the network can connect to the Echo;
+- Home Assistant's time does not set the Echo's clock (only the keyed link may move it: the clock decides which
+  certificates count), so online updates, the plugin index and Download from Amazon fail with certificates "not yet
+  valid";
+- plugins' switches and actions and the Sendspin pairing token wait for it.
+
+The settings page says so on every page ("Home Assistant could not give this Echo its encryption key"), and the log
+`encryption: key change refused (plaintext connection)`.  Update Home Assistant and it gives the key at its next
+connection. Meanwhile **Time from the internet** (above) can set the clock. Or set a key by hand, with adb (USB,
+or [over Wi-Fi](#adb-over-wi-fi)):
+
+```sh
+KEY=$(python3 -c 'import base64, os; print(base64.b64encode(os.urandom(32)).decode())'); echo "$KEY"
+adb shell "cd /data/local/hassmic/state && echo '$KEY' > api_key && chown \$(stat -c %u:%g .) api_key && chmod 600 api_key && reboot"
+```
+
+Then delete the device in Home Assistant and add it again (discovered, or ESPHome by hand: its IP, port 26053) with
+that key.
 
 ## Kiosk Satellite on the screen
 
@@ -1231,6 +1260,25 @@ Assistant has:
 Unlike [Wi-Fi motion](#wi-fi-motion) it sees the room in front of the Echo and nothing behind a wall. **Motion, not
 presence**: someone sitting still may not show. Tried on the Echo 4, the Echo Dot 4 and the Echo Dot 5. Should Amazon's
 sensor service restart, the sensor shows unknown for up to half a minute and then carries on. ESPHome only.
+
+## Ambient temperature (Echo 4 and Echo Dot 5)
+
+Off by default; shown on the Echos whose firmware has Amazon's temperature service (the Echo 4 and the Echo Dot 5).
+The service reads the sensor on the Echo's top board every 15 seconds and takes out what the Echo adds itself (the
+board's heat, playback, how hard it works). Switch on **Ambient temperature** (Features), and Home Assistant has
+**Ambient temperature**, a temperature sensor in °C with one decimal: told at once, then whenever it moves by a twentieth
+of a degree. Unknown while the feature is off, and while the service gives no reading (after a minute without one);
+should the service restart, the sensor carries on by itself, though the service itself then starts again from 0 °C and
+climbs back slowly (about an hour and a half on the Echo 4, half an hour on the Echo Dot 5; after a restart of the Echo
+it does not). Tried on both. ESPHome only.
+
+## Audio jack
+
+Off by default; shown on every Echo with a 3.5 mm jack, which is every model this port runs on but the Echo Dot 5.
+Switch on **Audio jack** (Features), and Home Assistant has **Audio jack**, a binary sensor of device class plug: on
+while a plug is in, off while none is. On the Echo 4 a change is told at once, on most others within a second. For automations, such as moving the music to
+another speaker when the cable comes out. It only reports: the Echo's own audio system decides where the sound goes, and with a plug in it plays through the jack, not its speaker, as it did before this port (seen on the Echo 4 and the Echo Dot 3).
+Unknown while the feature is off. ESPHome only.
 
 ## Settings page
 
@@ -1706,6 +1754,17 @@ hassmic also has built in, deprecated there: [Move to the plugin](#microwakeword
     your network can reach while it runs. What a search finds is **proposed** on its card ("Found 192.168.1.20 … Use it?"): only
     your click writes it into the plugin's server, and the plugin then starts again. A plugin never sets its server
     itself, and only an address on your network can be proposed.
+  - *Takes connections from devices on your network*: TCP ports of its own (28940 to 28999, kept for it, shown on its
+    card with the connections it got), which devices on your network connect to, as a phone connects to a speaker it
+    plays to. Nothing from outside your network gets through, nor anything from the Echo itself. *Announces itself on
+    your network, for devices to find*: it shows up in other devices' lists under a name of its own (an AirPlay
+    receiver in a phone's list of speakers, say), always on one of its own ports; its card shows the name and the kind
+    of service. It cannot announce itself as Home Assistant, as this Echo's own services, or as another kind than
+    its install named.
+  - *Keeps time with AirPlay 2 speakers and other devices on your network*: the Precision Time Protocol's own ports,
+    UDP 319 and 320 (an AirPlay 2 receiver keeps in step with the phone and the other speakers by them), shown on its
+    card as "Keeps time (PTP)". Only devices on your network reach them, and the plugin sends from them only to
+    devices on your network, to those two ports. One plugin at a time has them.
   - *Shows in Home Assistant* and *Home Assistant can tell it to*: entities of its own on the Echo's device in Home
     Assistant (sensors, switches, numbers, choices, buttons, events), named "Plugin <length of its id> <id>: <label>",
     for example "Plugin 9 testmusic: Position" (entity id `sensor.echo_dot_3_5695c4_plugin_9_testmusic_position`):
