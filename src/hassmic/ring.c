@@ -46,6 +46,7 @@
  * before the old one goes, as the palette's patterns did.
  */
 #include "ring.h"
+#include "ringalert.h"
 #include "ringdesign.h"
 #include "board.h"
 #include "hash.h"
@@ -991,6 +992,7 @@ static struct shown { char logical[40], actual[40]; long long at; int ms, turn; 
 static int nshown;
 static struct ring_light light = { .brightness = 1, .color_brightness = 1, .r = 1, .g = 1, .b = 1, .effect = E_NONE, .fill = 100 };
 static struct ring_light flash; static long long flash_until;
+static struct ring_light alert; static int alert_on;   /* ringalert.h: over Home Assistant's light, under a flash */
 static char light_shown[48];                /* what of ours is on the ring for the light, "" none */
 static char led_shown[MAX_LEDS][32];        /* and on each LED's own layer (a fill), "" none */
 static int rotation;                        /* the fill's start, in LEDs from stock's */
@@ -1214,10 +1216,10 @@ static void light_apply(long long now)
     char want[48] = "", wled[MAX_LEDS][32];
     int flashing = flash_until && now < flash_until, changed = 0;
     if (!flashing) flash_until = 0;
-    const struct ring_light *l = flashing ? &flash : &light;
+    const struct ring_light *l = flashing ? &flash : alert_on ? &alert : &light;
     memset(wled, 0, sizeof wled);
     static const struct ring_light none;
-    if (live_light) { l = &none; flashing = 0; }        /* the live ring draws it: ours all off */
+    if (live_light) { l = &none; flashing = 0; }        /* the live ring draws it (ring_light_now, the alert too): ours all off */
     /* The fill: that share of the LEDs, rounded up (1 % one LED, all of them only at 100 %), from where stock's volume
      * steps start (volume_step-01 lights LED 11, -05 LEDs 11 and 0, -10 LEDs 11 to 2) turned by the rotation.  A part
      * of the ring is each LED's own solid pattern, so the effects are the whole ring's only; a flash blinks it whole */
@@ -1506,7 +1508,7 @@ int ring_light_now(struct ring_light *l)
 {
     pthread_mutex_lock(&lock);
     int fl = flash_until && now_ms() < flash_until;
-    *l = fl ? flash : light;
+    *l = fl ? flash : alert_on ? alert : light;
     pthread_mutex_unlock(&lock);
     return fl;
 }
@@ -1554,6 +1556,15 @@ void ring_live_show(int on)
 }
 
 void ring_light_get(struct ring_light *l) { pthread_mutex_lock(&lock); *l = light; pthread_mutex_unlock(&lock); }
+
+void ring_alert_show(const struct ring_light *l)
+{
+    pthread_mutex_lock(&lock);
+    alert_on = l != NULL;
+    if (l) alert = *l;
+    light_apply(now_ms());
+    pthread_mutex_unlock(&lock);
+}
 
 void ring_level(int dbfs10) { (void)dbfs10; }       /* the LEDs' listening ring does not follow the voice */
 int  ring_band_rows(int set) { (void)set; return -1; }

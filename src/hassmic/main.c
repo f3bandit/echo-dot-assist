@@ -48,6 +48,7 @@
 #include "improv.h"
 #include "buttons.h"
 #include "ring.h"
+#include "ringalert.h"
 #include "ringlive.h"
 #include "musiclight.h"
 #include "ringdesign.h"
@@ -4368,6 +4369,11 @@ static void *volume_led_thread(void *arg)
             pthread_mutex_unlock(&core_lock);
         }
         ring_tick();
+        if (ringalert_tick()) {                     /* what the ring's alert shows changed: Home Assistant's sensor */
+            pthread_mutex_lock(&core_lock);
+            core_settings_changed();
+            pthread_mutex_unlock(&core_lock);
+        }
         fake_phone();
         if (tick % 5 == 0) rd_tick();               /* root's answer to designs applied on the settings page */
         if (tick % 5 == 2) live_names_check();

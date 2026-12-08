@@ -87,6 +87,7 @@
 #include "settings.h"
 #include "ble.h"
 #include "ring.h"
+#include "ringalert.h"
 #include "ringlive.h"
 #include "screen.h"
 #include "board.h"
@@ -172,7 +173,9 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_PHONE_STATE, KEY_PHONE_CALLER, KEY_PHONE_DEVICE, KEY_PHONE_ANSWER, KEY_PHONE_END, KEY_PHONE_HERE, KEY_PHONE_SERVICE,
        KEY_PHONE_WAITING, KEY_PHONE_SWITCH,
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
-       KEY_WIFI_SIGNAL };
+       KEY_WIFI_SIGNAL,
+       /* the ring's alerts (ringalert.h), this fork's: keys of their own, out of the way of upstream's next ones */
+       KEY_RING_ALERT_SVC = 0x3f000001, KEY_RING_TIMER_SVC, KEY_RING_TIMERS_CLEAR, KEY_RING_ALERT_STATE };
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -188,7 +191,7 @@ enum { SVC_BOOL = 0, SVC_INT = 1, SVC_STRING = 3 };
 #define MAX_CLIENTS 4
 /* lock held.  enc: Noise frames (tx is used under the lock, rx by the client's reader only); keyed: with the device key;
  * actions: runs Home Assistant actions for us */
-static struct { int fd, states, enc, keyed, ble, ble_free, ble_user, actions, ha_states; struct noise_cs tx, rx; } clients[MAX_CLIENTS] = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } };
+static struct { int fd, states, enc, keyed, ble, ble_free, ble_user, actions, ha_states; long long since; struct noise_cs tx, rx; } clients[MAX_CLIENTS] = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } };
 static int va_fd = -1;                  /* lock held: voice assistant subscriber */
 static __thread int reply_fd = -1;      /* the client whose request this thread is handling */
 static int cancelled;                   /* lock held: the user cancelled the run; its events are dropped.  2: a new run
@@ -517,6 +520,8 @@ static void send_setting(int key)       /* lock held */
         pb_fixed32(&t, 1, key); pb_str(&t, 2, !sec ? "" : who[0] ? who : "unknown"); send_state(TEXT_SENSOR_STATE, &t); } break;
     case KEY_DROPIN_STATE: case KEY_DROPIN_PEER: { PB(t, 128); char peer[64]; int st = dropin_status(peer, sizeof peer);
         pb_fixed32(&t, 1, key); pb_str(&t, 2, key == KEY_DROPIN_STATE ? dropin_states[st] : peer); send_state(TEXT_SENSOR_STATE, &t); } break;
+    case KEY_RING_ALERT_STATE: { PB(t, 96); char a[64]; ringalert_text(a, sizeof a);
+        pb_fixed32(&t, 1, key); pb_str(&t, 2, a); send_state(TEXT_SENSOR_STATE, &t); } break;
     case KEY_LAST_HEARD: case KEY_LAST_REPLY: { PB(t, sizeof last_heard + 16);
         pb_fixed32(&t, 1, key); pb_str(&t, 2, key == KEY_LAST_HEARD ? last_heard : last_reply); send_state(TEXT_SENSOR_STATE, &t); } break;
     case KEY_LIGHT: {                   /* its own buffer: the longer effect names ("Music beat spin") do not fit 48 */
@@ -612,6 +617,43 @@ static void send_sensor(int key, float v)   /* lock held */
  * subscribes and when it is set; auto brightness itself works the same. */
 static float sent_lux = NAN; static int sent_level = -1; static time_t sent_at, level_at;     /* lock held */
 
+/* Home Assistant linked, its voice assistant not: it subscribes as it sets the satellite up on every connect, but
+ * after an Echo's update or a reload it has been seen to connect, list everything, subscribe to states and actions,
+ * and never subscribe the voice assistant (the wake word then finds "a client is linked, no voice assistant running",
+ * a red ring), until the entry was reloaded by hand.  A new connection sets the satellite up again: so the link Home
+ * Assistant holds without it is closed, for its reconnect, VA_WATCH_MS after it came; not again for four times that.
+ * Home Assistant: a client subscribed to states and to actions (a debugging client seldom does both) */
+#define VA_WATCH_MS 30000
+static long long mono_ms(void)
+{
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void *va_watch_thread(void *arg)
+{
+    (void)arg;
+    long long last = -(1LL << 40);
+    const char *e = getenv("HASSMIC_VA_WATCH_MS");     /* the tests' shorter wait */
+    long long wait = e && atoll(e) > 0 ? atoll(e) : VA_WATCH_MS;
+    for (;;) {
+        sleep(1);
+        pthread_mutex_lock(&core_lock);
+        long long now = mono_ms();
+        if (va_fd < 0 && now - last >= wait * 4)
+            for (int i = 0; i < MAX_CLIENTS; i++)
+                if (clients[i].fd >= 0 && clients[i].states && clients[i].actions && now - clients[i].since >= wait) {
+                    fprintf(stderr, "voice assistant: Home Assistant linked %lld s without subscribing it, closing its "
+                            "link for a reconnect\n", (now - clients[i].since) / 1000);
+                    shutdown(clients[i].fd, SHUT_RDWR);
+                    last = now;
+                    break;
+                }
+        pthread_mutex_unlock(&core_lock);
+    }
+    return NULL;
+}
+
 static void *light_thread(void *arg)
 {
     (void)arg;
@@ -670,6 +712,25 @@ static void send_light_entities(void)
     if (listed(KEY_RING_LEDS)) { PB(b, 256); PB(a, 48); pb_str(&b, 1, "light_ring_leds"); pb_fixed32(&b, 2, KEY_RING_LEDS);
       pb_str(&a, 1, "colors"); pb_uint(&a, 2, 7); pb_msg(&b, 3, &a);
       pb_str(&b, 5, "The light ring LED by LED: \"#rrggbb\" each, \"\" for dark, from where its fill starts"); send_msg(LIST_SERVICE, &b); }
+    /* The ring's alerts (ringalert.h): the Echo draws them and counts a timer down itself, Home Assistant only says
+     * the level and each timer once.  Red spin (emergency) over the blue countdown over a yellow spin (problem), all
+     * over the light above and under the Echo's own patterns */
+    if (listed(KEY_RING_ALERT_SVC)) {
+        static const struct { const char *id; int key; const char *args[4]; int types[4]; const char *what; } svc[] = {
+            { "ring_alert", KEY_RING_ALERT_SVC, { "level" }, { SVC_STRING },
+              "The ring's alert: \"none\", \"problem\" (a yellow spin) or \"emergency\" (a red spin)" },
+            { "ring_timer", KEY_RING_TIMER_SVC, { "name", "remaining", "length", "paused" }, { SVC_STRING, SVC_INT, SVC_INT, SVC_INT },
+              "A timer the ring counts down in blue: its name, seconds left, its whole length, paused 1 (held still); remaining 0 takes it off" },
+            { "ring_timers_clear", KEY_RING_TIMERS_CLEAR, { NULL }, { 0 }, "Every timer off the ring" },
+        };
+        for (size_t k = 0; k < sizeof svc / sizeof svc[0]; k++) {
+            PB(b, 512); pb_str(&b, 1, svc[k].id); pb_fixed32(&b, 2, svc[k].key);
+            for (int a = 0; a < 4 && svc[k].args[a]; a++) { PB(arg, 64); pb_str(&arg, 1, svc[k].args[a]); pb_uint(&arg, 2, svc[k].types[a]); pb_msg(&b, 3, &arg); }
+            pb_str(&b, 5, svc[k].what); send_msg(LIST_SERVICE, &b);
+        }
+    }
+    if (listed(KEY_RING_ALERT_STATE)) { PB(b, 160); pb_str(&b, 1, "ring_alert"); pb_fixed32(&b, 2, KEY_RING_ALERT_STATE);
+      pb_str(&b, 3, "Ring alert"); pb_str(&b, 5, "mdi:alarm-light-outline"); send_msg(LIST_TEXT_SENSOR, &b); }
     /* The ring live (ringlive.h, feature "Light ring live"): a light per LED, counted from where the fill starts, and
      * actions for a whole frame, an animation, a design of the library by name, and stop; the library as a select */
     for (int i = 0; i < RING_LEDS_MAX; i++) if (listed(KEY_LIVE_LED + i)) {
@@ -764,6 +825,8 @@ static int listed(int key)
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
     case KEY_LIGHT: return ring_custom() || ringlive_enabled();             /* the palette's, or drawn live */
+    case KEY_RING_ALERT_SVC: case KEY_RING_TIMER_SVC: case KEY_RING_TIMERS_CLEAR: case KEY_RING_ALERT_STATE:
+        return ring_custom() || ringlive_enabled();                         /* drawn as the light is */
     case KEY_RING_FILL: case KEY_RING_ROTATION: case KEY_RING_LEDS: return ring_per_led() || ringlive_enabled();
     case KEY_LIVE_FRAME: case KEY_LIVE_ANIM: case KEY_LIVE_DESIGN_SVC: case KEY_LIVE_STOP: case KEY_LIVE_DESIGN:
         return ringlive_enabled();
@@ -2020,7 +2083,7 @@ static void send_all_settings(void)
         send_setting(KEY_NEXT_TIMER_NAME); send_setting(KEY_NEXT_TIMER_LENGTH); send_setting(KEY_NEXT_TIMER);
         send_setting(KEY_DROPIN_PEER); send_setting(KEY_DROPIN_STATE);
         send_setting(KEY_PHONE_DEVICE); send_setting(KEY_PHONE_CALLER); send_setting(KEY_PHONE_STATE); send_setting(KEY_PHONE_WAITING);
-        send_setting(KEY_LAST_HEARD); send_setting(KEY_LAST_REPLY);
+        send_setting(KEY_LAST_HEARD); send_setting(KEY_LAST_REPLY); send_setting(KEY_RING_ALERT_STATE);
         send_setting(KEY_ASSIST_VOLUME); send_setting(KEY_SOUNDS_VOLUME); send_setting(KEY_TIMER_VOLUME); send_setting(KEY_CALL_VOLUME);
         send_light_states();
         plugin_entities_each(plugin_state_all, NULL);
@@ -2180,6 +2243,15 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         }
         free(lines);
         if (key == KEY_RING_LEDS && listed(KEY_RING_LEDS)) { ring_leds_from(colors, nc); break; }
+        if (key == KEY_RING_ALERT_SVC && listed(key)) {
+            if (ringalert_level_named(args[0])) log_private("ring alert: no such level \"%s\"", args[0]);
+            break;
+        }
+        if (key == KEY_RING_TIMER_SVC && listed(key)) {
+            if (ringalert_timer(args[0], ints[1], ints[2], ints[3])) fprintf(stderr, "ring alert: no room for another timer\n");
+            break;
+        }
+        if (key == KEY_RING_TIMERS_CLEAR && listed(key)) { ringalert_timers_clear(); break; }
         /* a plugin's action (4.10): from Home Assistant itself, the keyed link, as Drop In's */
         if (PLUGIN_KEY(key)) {
             if (c < 0 || !clients[c].keyed) { fprintf(stderr, "plugin: an action refused, it did not come over the keyed connection\n"); break; }
@@ -2312,11 +2384,12 @@ static void serve(int fd)
     { static int loaded; if (!loaded) { loaded = 1; have_light = !isnan(core_lux()); have_auto = core_led_has_auto(); settings_load(); key_load();
                                        pthread_t t;
                                        pthread_create(&t, NULL, light_thread, NULL); pthread_detach(t);
+                                       pthread_create(&t, NULL, va_watch_thread, NULL); pthread_detach(t);
                                        adbwifi_start(adb_changed); wifimotion_start(wifi_changed); wifirssi_start(wifirssi_changed);
                                        ultrasound_start(ultrasound_changed); update_start(update_changed);
                                        if (core_bluetooth(-1)) { ble_start(&ble_handler); a2dp_start(bt_changed); } } }
     for (int i = 0; i < MAX_CLIENTS; i++) { if (clients[i].fd < 0 && slot < 0) slot = i; n += clients[i].fd >= 0; }
-    if (slot >= 0) { clients[slot].fd = fd; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = 0; if (!n) core_link(1, 0); }
+    if (slot >= 0) { clients[slot].fd = fd; clients[slot].states = clients[slot].enc = clients[slot].keyed = clients[slot].ble = clients[slot].ble_free = clients[slot].ble_user = clients[slot].actions = clients[slot].ha_states = 0; clients[slot].since = mono_ms(); if (!n) core_link(1, 0); }
     int keyed = have_key;
     pthread_mutex_unlock(&core_lock);
     if (slot < 0) { fprintf(stderr, "client refused: %d connections already\n", MAX_CLIENTS); free(buf); free(pt); return; }

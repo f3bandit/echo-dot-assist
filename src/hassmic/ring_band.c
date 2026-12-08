@@ -31,6 +31,7 @@
 #define _GNU_SOURCE                     /* pipe2 on glibc */
 #endif
 #include "ring.h"
+#include "ringalert.h"
 #include "board.h"
 #include "core.h"
 #include "ringdesign.h"
@@ -340,6 +341,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
 static struct { long long at; int arg, on, ms; } act[P_COUNT];     /* ms: how long it shows (pats', or its design's) */
 static struct ring_light light = { .on = 0, .brightness = 1, .color_brightness = 1, .r = 1, .g = 1, .b = 1, .effect = E_NONE, .fill = 100 }, flash;
+static struct ring_light alert; static int alert_on;     /* ringalert.h: over Home Assistant's light, under a flash */
 static long long flash_until;
 static int rows = 10, wake_req, started;
 static unsigned changes;                 /* bumped by every change of what shows (under lock): a still band's wait is
@@ -793,7 +795,7 @@ static void *band_thread(void *arg)
         long long at = p < P_COUNT ? act[p].at : 0;
         if (p == P_LISTEN && at != listen_at) { listen_at = at; loud = 0; }  /* a new request: its core from quiet, not
                                                        from the last one's level, which loud kept since (its intro shows it) */
-        struct ring_light l = blink ? flash : light;
+        struct ring_light l = blink ? flash : alert_on ? alert : light;
         if (!blink) flash_until = 0;
         wake = wake_req; wake_req = 0;
         unsigned seen_changes = changes;              /* what this frame shows */
@@ -1014,6 +1016,17 @@ int ring_busy(void)                     /* for main.c's sake */
 }
 
 void ring_light_get(struct ring_light *l) { pthread_mutex_lock(&lock); *l = light; pthread_mutex_unlock(&lock); }
+
+void ring_alert_show(const struct ring_light *l)
+{
+    pthread_mutex_lock(&lock);
+    alert_on = l != NULL;
+    if (l) alert = *l;
+    if (alert_on) wake_req = 1;
+    changes++;
+    pthread_cond_signal(&cv);
+    pthread_mutex_unlock(&lock);
+}
 
 void ring_light_set(const struct ring_light *l, unsigned flash_ms)
 {

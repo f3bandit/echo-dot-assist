@@ -89,6 +89,8 @@ TESTS = [
     ("ota-port", [PY, "tests/fake_ota_port.py"]),
     ("ring", [PY, "tests/fake_ha_ring.py"]),
     ("ring-acs", [PY, "tests/fake_ha_ring_acs.py"]),
+    ("ring-alert", [PY, "tests/fake_ha_ring_alert.py"]),
+    ("va-watch", [PY, "tests/fake_ha_va_watch.py"]),
     ("ring-designs", [PY, "tests/fake_web_ring.py"]),
     ("ring-live", [PY, "tests/fake_ha_ring_live.py"]),
     ("ring-live-acs", [PY, "tests/fake_ha_ring_live_acs.py"]),
