@@ -11,6 +11,7 @@
 #include <string.h>
 #include <time.h>
 #include "pryon_api.h"
+#include "logread.h"
 
 /* slot 0 keeps the names of the one decoder there was before */
 static const char *const model_set[WAKE_SLOTS] = { "hassmic-ms", "hassmic-ms2" };
@@ -85,12 +86,12 @@ static void on_result(const char *decoderId, PryonEnumeratedResult *r)
     int slot = 0;
     while (slot < WAKE_SLOTS && (!decoderId || strcmp(decoderId, decoder[slot]))) slot++;
     if (slot == WAKE_SLOTS) return;
-    fprintf(stderr, "wake: %s type=%d samples %llu-%llu (fed %llu%s)\n", r->keyword ? r->keyword : "?", r->detectionType,
+    LOGT(LOG_REQUESTS, "wake: %s type=%d samples %llu-%llu (fed %llu%s)\n", r->keyword ? r->keyword : "?", r->detectionType,
             (unsigned long long)r->beginSampleIndex, (unsigned long long)r->endSampleIndex, (unsigned long long)sample_index[slot],
             slot ? ", second wake word" : "");
     if (r->detectionType == PRYON_DETECTION_TYPE_ACCEPT) read_metadata(slot, r->metadata, r->metadataSize);
     if (r->detectionType == PRYON_DETECTION_TYPE_ACCEPT && r->keyword) callback(slot, r->keyword, r->beginSampleIndex, r->endSampleIndex);
-    else if (r->detectionType == PRYON_DETECTION_TYPE_NEAR_MISS && r->keyword) wake_near_miss(slot, r->keyword);
+    else if (r->detectionType == PRYON_DETECTION_TYPE_NEAR_MISS && r->keyword) wake_near_miss(slot, r->keyword, r->endSampleIndex);
 }
 
 static int pryon_open(int slot, const char *manifest, wake_cb cb)

@@ -2,6 +2,99 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-13 — Clips of false wakes
+
+- **Keep what the wake word engine heard** (issue #356). For training a wake word model of your own against its false
+  wakes: **Wake word › Finding false wakes › Keep wake word clips** keeps the 7 seconds before each wake word and each
+  of Amazon's near misses, exactly as the engine heard them, with what came of each (nothing said, refused by Home
+  Assistant, answered by another Echo). Play them on the settings page, or save them all with an index for a
+  training script. Off by default; the newest 50 stay on the Echo, none older than a week, and nothing sends them
+  anywhere.
+
+## 2026-12-13 — Phones come back by themselves
+
+- **The Echo calls a phone back when it drops off** (issue #324). A phone, tablet or TV box that went out of range,
+  lost its Bluetooth link, or was connected when the Echo restarted, used to stay away until you picked the Echo on
+  it again. Now the Echo calls it back, as a stock Echo does: within seconds, then less and less often, for up to
+  twelve hours; phones first. It connects for music and, with **Phone calls over Bluetooth** on, for calls. A device
+  you disconnect yourself is left alone. **Music & Bluetooth › Connections › Reconnect to phones** (on by default)
+  switches it off. A phone is called back from its next connection on: connect it once after the update.
+
+## 2026-12-13 — A slim log, without what was said
+
+- **The log no longer keeps what was said to the Echo** (issue #363). Every request used to leave what you said and
+  what the Echo answered in its log, for days and across restarts. Now such a line only says how long the text was,
+  `transcript: (23 characters, not logged)`: you can still see when the Echo was spoken to, but not what was said. The
+  same goes for names people give (timers, Wi-Fi networks, Bluetooth devices) and the addresses of what it plays.
+  **Words and names in the log** (System page, card **What the log keeps**) brings them back.
+- **The log is slim by default.** It keeps the start, errors, what changed and a line per request. The step-by-step
+  detail of each part of the Echo (requests and wake words, arbitration and Drop In, music and volume, Bluetooth,
+  network, plugins, lights and screen) has a switch of its own on the same card, for looking into trouble. They go
+  off again by themselves a day after the last one was switched on. A slim log reaches back days instead of hours.
+
+## 2026-12-13 — A weak link to Home Assistant no longer stalls the whole Echo
+
+- **One slow connection no longer holds up everything else** (issue #358). When Wi-Fi dropped out for a few seconds,
+  the Echo waited for Home Assistant to take each message, and while it waited it did nothing else: the microphone's
+  audio was lost (`capture: a block took 10003 ms` in the log), and Home Assistant's new connection got no answers in
+  time. Home Assistant then sometimes set up the Echo without its voice assistant, and the wake word did nothing until
+  the next reconnect (`a client is linked, no voice assistant running`). Now each connection sends from a queue of its
+  own: a stalled one waits alone, and rides out up to 15 s of Wi-Fi trouble instead of being dropped after 5 s.
+- **No more "Reconciling stale connection" warnings from the Bluetooth proxy** (issue #352). When a Bluetooth device
+  connected through the Echo (a SwitchBot lock, for one) disconnected, the Echo told Home Assistant the connection
+  slot was free before it said the device was gone, and Home Assistant logged a warning about a stale connection.
+  Home Assistant then tidied the connection up itself. It now says it in the order ESPHome's own proxies do, and Home
+  Assistant hears the disconnect the normal way.
+
+## 2026-12-11 — The user guide is now a wiki; a clone 500 MB smaller
+
+- **The user guide moved to the wiki**
+  ([github.com/Gamer92000/echo-dot-assist/wiki](https://github.com/Gamer92000/echo-dot-assist/wiki)), rewritten for
+  people who are not developers: a page per topic (talking to the Echo, wake words, timers, several Echos, buttons,
+  the light ring, music, Drop In, phone calls, the Echo Show, Home Assistant, sensors, the settings page, updates,
+  plugins, ...), short sections, screenshots of the settings page, and on each page what to do when something goes
+  wrong. New: Getting started, a list of the words it uses, troubleshooting by symptom, and why a piece of the wake
+  word sometimes reaches speech-to-text: why that cannot be fixed for good, and why "Wake word in the request" is the
+  setting we recommend (with Home Assistant's built-in sentences, add one small file to Home Assistant so they skip
+  the wake word). `docs/GUIDE.md` now only points to the wiki's pages.
+
+- **Settings page texts corrected** along the way: Factory reset no longer says the Echo forgets its name (it keeps
+  it; it forgets the note, plugins, your own sounds and light ring designs, which the dialog now lists); Light ring
+  live names the Echo 4 and Echo Dot 4 too; the "Wake word" event's help names `rejected`; the help of Thread's
+  sleepy devices points to the right row.
+
+- **Cloning the repository no longer downloads the speech corpus** (500 MB of test recordings). Git for Windows and
+  every Git with Git LFS set up fetched it with every clone, though nothing in a build or an install uses it. A clone
+  now has small placeholders in its place; DEVELOPMENT.md "Speech corpus" says how to fetch it for measurements.
+
+## 2026-12-09 — Use an Echo's note to tell it apart
+
+- The login buttons, arbitration and pairing warnings, and Drop In (including the Show's caller label) use
+  the other Echo's note when available. The Echo's fixed name and its Home Assistant identity do not change.
+- **Use the note as the Bluetooth name** (off by default) also shows the note during Bluetooth discovery and
+  phone setup. Anyone nearby can read it when enabled, so turn it on only for a note you want to share.
+
+## 2026-12-09 — Wake sound Automatic: the tone after a pause again
+
+- **"Wake sound" on Automatic now plays the tone when you pause after the wake word** (issue #313). The end of the
+  wake word itself, its last vowel and the room's echo of it, counted as you going on, so in a reverberant room or
+  from across it the tone never came, however long you waited. The Echo now lets the word die away first (until it
+  hears 30 ms of quiet, 0.4 s at most) and only then listens for you. Going straight on still means no tone: the word's echo only
+  fades, while your next syllable makes the level rise again, and that counts as you going on. One exception: a
+  single short syllable run straight into the wake word ("Alexa-stop") sounds to the Echo like the word's echo, and
+  gets the tone after it, as with On; the request reaches Home Assistant whole all the same.
+
+## 2026-12-08 — Home Assistant can ask for the wake word's audio
+
+- **The wake word's audio for Home Assistant's own wake word check** (Home Assistant 2026.12): the Echo now says it can
+  send the audio of the wake word it heard, and sends it whenever Home Assistant asks for it. Home Assistant asks only
+  with its next generation voice preview on and a wake word its Voice support app can check. The request then opens on
+  the wake word, and Home Assistant is told how long the word is: it checks the word, leaves it out of speech to text
+  (so its own sentences still match), and goes on with the command as before. A word it does not take ends the run
+  quietly, as a wake word nothing was said after; the "Wake word" event then says `rejected`, a new type. Whatever listens to the request's audio before speech to text, a
+  speaker recognition for example, hears the word too. Without Home Assistant asking, nothing changes, "Wake word in
+  the request" included.
+
 ## 2026-12-08 — Three small fixes found by the tests
 
 - **Deleting microWakeWord models one after the other no longer switches the wake word engine back to Amazon's**
@@ -47,6 +140,7 @@ What changed for people using the Echo, newest first. Details and measurements a
 - **Echo Dot 5: the Light ring page shows Amazon's patterns.** Each slot's own pattern, and the ones a design can
   start from, were dark there: the Dot 5 keeps them in a binary form the page's side did not read (the ring itself
   always did). They are read now, the volume steps too.
+
 ## 2026-12-07 — Home Assistant knows when a cable is in the audio jack
 
 - **Audio jack** (pull request #286, Features, off by default): on every Echo with a 3.5 mm jack (all but the Echo Dot 5)
@@ -137,9 +231,9 @@ What changed for people using the Echo, newest first. Details and measurements a
 ## 2026-12-06 — Echo Dot 4th gen: a port, running on one Echo
 
 - **The Echo Dot 4th gen (2020, `brownie`) has a port**, worked out from its firmware (Fire OS 8349): it has the Echo
-  4's insides and the Echo Dot 5's storage and boot chain, so it is meant to be rooted the Dot 5's way, with firebreak
+  4's insides and the Echo Dot 5's storage and boot chain, so it is meant to be rooted the Dot 5's way, with gamer-firebreak
   and this port's layer, `hassmic-brownie-overlay.zip`, published in every release from now on
-  ([its page](devices/brownie/README.md)). The port runs on one Echo Dot 4: firebreak's command rooted it from
+  ([its page](devices/brownie/README.md)). The port runs on one Echo Dot 4: gamer-firebreak's command rooted it from
   stock with the layer in one run, and it was set up from a phone and taken on by Home Assistant and Music
   Assistant. Voice is not tried on a Dot 4 yet: expect things to need fixing.
 - **The Echo Dot 4 plays Music Assistant's music when it is due**: its output delay measured with the latency station
@@ -285,10 +379,10 @@ What changed for people using the Echo, newest first. Details and measurements a
   page shows the name of the network the Echo is on as it is.** Their Wi-Fi tool did not escape names as the Dots' does, so a
   backslash was taken for an escape: the Echo looked for another name, and the page showed the current one wrong.
 
-## 2026-12-01 — This port goes on a Dot 5 that firebreak roots, from a layer; nothing to build
+## 2026-12-01 — This port goes on a Dot 5 that gamer-firebreak roots, from a layer; nothing to build
 
 - **Every release has a layer for the Echo Dot 5, `hassmic-cannoli-overlay.zip`.** `uv run firebreak unlock --device cannoli --overlay
-  hassmic-cannoli-overlay.zip` roots the Dot with nothing to build and this port on it: firebreak makes the rooted system image on the
+  hassmic-cannoli-overlay.zip` roots the Dot with nothing to build and this port on it: gamer-firebreak makes the rooted system image on the
   computer from Amazon's stock one, with the edits the OS builder made, and bakes the layer in as the builder baked the port in — every
   file of this release's `hassmic-cannoli.bundle` under `/system/hassmic`, `hassmic.rc` as `/init.hassmic.rc`, and the SELinux chain
   `install-system.sh` applies on the Dot. Without `--overlay` the Dot is plain rooted stock. `scripts/overlay.py pack` makes a layer
@@ -296,49 +390,49 @@ What changed for people using the Echo, newest first. Details and measurements a
   own `secrets/update.pub` in one packed from a bundle of theirs. A change to a Dot 5 rule file or to the mirror script publishes a
   beta again (its content ID is the layer's now). The page for the Dot 5 (`devices/cannoli/README.md`) says all of it; the old route's build steps
   are gone from it, and so is the note that the Dot could not build the image on its data partition: nothing is built on the Dot.
-- **cannoli-os-builder is retired.** Firebreak needs no bundle, so the repository that assembled them is not needed: the three files it
-  published for firebreak, the adb daemon, the policy tool and the UBI helper, moved to the TWRP tree (`twrp_device_amazon_cannoli`) with
-  their scripts, and are published from its releases beside the recovery. For a Dot 5 there are two repositories now: firebreak, and this
+- **cannoli-os-builder is retired.** gamer-firebreak needs no bundle, so the repository that assembled them is not needed: the three files it
+  published for gamer-firebreak, the adb daemon, the policy tool and the UBI helper, moved to the TWRP tree (`twrp_device_amazon_cannoli`) with
+  their scripts, and are published from its releases beside the recovery. For a Dot 5 there are two repositories now: gamer-firebreak, and this
   one for the layer.
-- **The Dot 5's rooted image is not built on the Dot.** Firebreak builds it in Python on the computer, and the Dot's own kernel reads
+- **The Dot 5's rooted image is not built on the Dot.** gamer-firebreak builds it in Python on the computer, and the Dot's own kernel reads
   the changed files back in recovery before a byte is written. That route stopped on every Dot yesterday, on the size of the data
   partition.
 - **The route has run on one Dot from end to end (2026-12-01), this port started from the new image and answering.** `stock` put
   Amazon's 8349 back; `unlock` with this port's layer did the bootloader handshake, booted the published recovery, backed up,
   patched the policy in recovery, built the image on the computer, had the Dot's kernel read every changed file of it back, wrote
   it, and the Dot booted it with root adb. Three runs that day stopped first, on things only a Dot could show, all fixed in
-  firebreak: the image has to be padded to 4 KiB, this recovery's toybox wants `losetup -fs`, and the route had gone back into the
+  gamer-firebreak: the image has to be padded to 4 KiB, this recovery's toybox wants `losetup -fs`, and the route had gone back into the
   bootloader instead of waiting for the first boot. What has run on a Dot for longer is the port as the OS builder baked it in.
 
 ## 2026-11-30 — A Dot 5 is rooted with nothing to build; this port cannot yet go on it that way
 
 - **The Echo Dot 5's install needs no builder and no 26 GB source tree.** `devices/cannoli/README.md` has two steps now: wire USB to
-  the test pads, and `uv run firebreak unlock --device cannoli` from a firebreak checkout. Firebreak downloads a recovery, an adb daemon, the
+  the test pads, and `uv run firebreak unlock --device cannoli` from a gamer-firebreak checkout. gamer-firebreak downloads a recovery, an adb daemon, the
   tools the Dot repacks its system image with and a volume helper, each checked against its hash, besides Amazon's pinned 8349 update; the Dot
   builds its own rooted system image in TWRP, with the edits the OS builder made on a PC (they equal its files, checked without a Dot). The
   `cannoli-upgrade` command is gone: a Dot on older firmware is upgraded inside the install, after one question, and the boot loader that
   leaves the light ring dark is written in the same install, with a question of its own. Back to stock: `uv run firebreak stock --device cannoli`.
-- **This port does not go on a Dot rooted that way.** It only ever went on baked into the OS builder's bundle (`--port`), firebreak takes no
+- **This port does not go on a Dot rooted that way.** It only ever went on baked into the OS builder's bundle (`--port`), gamer-firebreak takes no
   bundle for cannoli any more, and `scripts/install-system.sh` still refuses this device. The page says so up front and keeps the old route's
   build steps folded away; two ways out are noted there, none chosen.
 - **None of the new route has run on a Dot.** What has is the old route, with a bundle built on a PC; the firmware upgrade and the light-ring
-  fix have each run only in their older, manual form. It needs the firebreak, cannoli-os-builder and twrp_device_amazon_cannoli checkouts
+  fix have each run only in their older, manual form. It needs the gamer-firebreak, cannoli-os-builder and twrp_device_amazon_cannoli checkouts
   that come with this change.
 - **The Dot cannot build the rooted image on its own data partition.** Measured on a Dot: the data partition is 179 MiB, with
   56 MiB free on one that is set up and carries this port; the repack needs about 415 MiB. `unlock` stops there on every Dot, before
   anything one-way happens, until the image is made another way. Recovery mounts no data volume by itself (its mount table names links
-  that only Amazon's own init makes), so firebreak mounts it, as the stock firmware does.
+  that only Amazon's own init makes), so gamer-firebreak mounts it, as the stock firmware does.
 
 ## 2026-11-30 — The Echo Dot 5 and the Echo 4 install without a USB serial; a factory Dot 5 upgrades without unpacking
 
-- **A factory Echo Dot 5 on older firmware is upgraded without unpacking the update by hand.** Firebreak's
+- **A factory Echo Dot 5 on older firmware is upgraded without unpacking the update by hand.** gamer-firebreak's
   `cannoli-upgrade` downloads Amazon's pinned 8349 update itself and takes the nine images out of it, where the page
   had the reader unpack it with `payload_dump.py` first. Unpacking is still shown, for the one step that needs it:
   the light-ring fix's four boot loader images.
 - **No USB serial to find, write down or type.** The install pages of the Echo Dot 5 (`cannoli`) and the Echo 4 (`laser`) lose their
-  "find the USB serial" step: no image builder takes one, one recovery and one bundle serve every unit, and Firebreak reads the
+  "find the USB serial" step: no image builder takes one, one recovery and one bundle serve every unit, and gamer-firebreak reads the
   Echo's serial from the loader it starts in the Echo. The Cannoli recovery now reports the serial of the Dot it runs on instead
-  of one substituted when it was packaged. It needs the Firebreak, cannoli-os-builder, laser-os-builder and
+  of one substituted when it was packaged. It needs the gamer-firebreak, cannoli-os-builder, laser-os-builder and
   twrp_device_amazon_cannoli checkouts that come with this change; none of it has run on an Echo yet, and whether the recovery's
   `ro.serialno` is set is to be checked at the next recovery build.
 

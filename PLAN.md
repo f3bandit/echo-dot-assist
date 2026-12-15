@@ -266,6 +266,94 @@ Run in this order. Each step says what it proves.
       S_ENC, or a bonded link's Start Encryption never answered) left `enc_pending` set, which held GATT requests (and now
       both updates) until the link ended; 30 s after Start Encryption went out (`enc_t`, SMP_MS) the link is closed now (not
       tested). Left: a key refresh event clears `enc_pending` early (older, harmless here).
+- [x] A slim log (issue #363, 2026-12-13): `log_private()` lines without their words unless `log_words` is on (the head
+      up to the format's first ": " and a length in characters for each string, the mark kept), and ~250 routine lines (each step of a request,
+      rounds, streams, links, LED patterns, plugin chatter) behind seven topics (logread.h `LOGT`, settings `log_<topic>`,
+      page only, not exported), off again 24 h after the last was switched on (`state/log_until`: the boot's clock
+      within a boot, the wall clock across one, kept on until the clock is set, a day of the new boot at most;
+      tests/fake_log_detail.py).  A string argument becomes its length, the format's own words stay (logread.c
+      `blanked`: each conversion again with its own argument; the head is the format's, never a value's ": "; "%-s"
+      marks hassmic's own words, kept); the plugin broker's and plugin_net.c's lines whole (`log_marked_whole`: private
+      only to keep them from plugins, their values hassmic's words, ids, addresses).  Errors, the start, owner-visible
+      changes and one line per request (transcript, reply, "nothing said") stay.  Tests run with
+      `HASSMIC_LOG_TOPICS=all` (tests/run.py, the shared helpers, the Makefile's unit tests); `make unit-logread`
+      checks the switches and the words' placeholder without it.  Not yet: root's own lines (main.sh, wifi.sh) are as
+      before; a request's log on a real Echo measured before and after.
+- [x] Wake word clips (issue #356, 2026-12-13): a Dot 5 owner training a Polish microWakeWord model wanted the false
+      wakes as the engine heard them; Home Assistant's debug recordings start 1 s before the word's end at the earliest
+      and are the pipeline's audio after micgain, and one false wake played back through the same model got 0.37
+      against its cutoff 0.97 at any gain.  `wakeclip.c`, setting `wake_clips` (Wake word page, off, not exported, no
+      entity, listed only with a local engine): each detection (`on_wake`) and Pryon near miss (`on_near_miss`, which now
+      carries the end sample: `wake_miss_cb`'s third argument, `r->endSampleIndex`) marks a clip, not while muted; the
+      capture thread copies [end - 7 s, end + 0.5 s] out of the ring once the tail is in (`wakeclip_feed` after
+      `ring_put`; the ring is 8 s now, was 4), the writer thread writes `state/wakeclips/<id>.wav` (statefile) and the
+      `index` ("id wall kind slot outcome word"; wall 0 without a set clock); the outcome (no_speech, rejected,
+      answered_elsewhere) onto the clip of the detection it is about within 2 min, found by its end sample: the run's
+      (`run_end`, `pipeline_start`'s from, which is that detection's end all the way from `on_wake`), a lost round's
+      (`arb_from`).  Until a review of d3e760da it went onto the last detection's clip: a wake word heard again while
+      a run listened (`trigger` does nothing then) or while its round ran took the run's outcome, and the first kept
+      "detected" (the test now has that case; it failed so on the old code).  The lost round's path is read, not
+      tested (two Echos).  The list from memory (no disk under
+      the lock the capture thread takes); the page's GETs keep no counter on the flash (`signed_ok(r, !get)`).  The newest 50 (`HASSMIC_WAKECLIP_MAX` for tests), none older than 7 days, nothing with less
+      than 32 MB free; files the index does not name removed at start.  `/api/wakeclips` (list, a WAV, delete all;
+      signed), page card "Finding false wakes" (play in the browser, save one, save all as a tar with index.json).
+      `tests/fake_web_wakeclips.py` (a ramp of prime period as the microphone: every sample of the window checked
+      against the word's end the log names).  Pryon's near miss end, measured on the speech corpus under qemu
+      (build/corpus-eval's pryon_test results, the firmware's Alexa and the DAVS sets): all 186 near misses carry an
+      `endSampleIndex` on the pushed-sample clock, none 0; it comes 1.12 s after the word's end as MFA timed it
+      (median; 1.02 to 1.24 s for 80 %, 0.38 to 1.43 s), where accepts end at it (median -0.01 s, 2899 of them).  So a
+      near miss's word ends ~1.1 s before the mark, 5.9 s of it ahead of the word in the clip: inside, as wanted.
+      Not tested in hassmic itself: the PC's SIGTTOU stands in for Pryon's near miss.  Not done: no Home Assistant entity naming the clip (ESPHome's event carries only
+      its type; the owner's decision: matched by time); no near misses from plugins (the owner's decision).  Not tried
+      on an Echo: whether a 240 kB write per wake word shows in the capture's timing on a Dot 2 (it is the writer
+      thread's, never the capture's).
+- [~] Phones called back after a link loss or a restart (issue #324, 2026-12-13): stock pages its last sources; we
+      only ever waited for the phone (page scan), and a Redmi 12C or an Android TV box out of range, or any phone
+      after the Echo restarted, stayed away until someone picked the Echo on it.  a2dp.c "reconnecting": up to 4
+      sources in `state/bt_sources` (0600, "addr cod want av hf": wanted, had AVDTP, had a hands-free SLC), written
+      only on a change; `src_gone` by the Disconnection Complete's reason (0x13/0x14/0x15: left, want 0; a link whose
+      profiles the device closed first: left too, `src_closed`; else lost: paged after 2 s), `src_failed` backoff 5,
+      10, 20, 40 s, then 60 s, 5 min after 10 min, given up after 12 h; a link that ends within 60 s of coming up
+      (`SRC_STABLE_MS`: the edge of range, a device dropping our call back) pages on that backoff, not anew (no tight
+      loop, no "Connected to" every few seconds); phones (class of device major 0x02) first; a source with neither
+      A2DP nor a hands-free connection had is not paged; one page at a time, none while the speaker pages or
+      searches (nor they beside ours), pairing is on or a wake word round keeps the radio quiet (`ble_quiet_left`; a
+      page out when a round begins is cancelled, Create Connection Cancel, and tried again after it without counting
+      as a failure), none during a call (call.c's claim), one per 5 min while music streams either way
+      (`a2dp_streaming`); one link kept free for the speaker; the controller's thread woken for the next page
+      (`a2dp_wake_in`), not every 500 ms for hours.  A
+      paged link: Authentication then Encryption by us (an auth failure 0x06 forgets the key as before), then AVDTP's
+      signalling channel and, for a source that had calls and with `bluetooth_calls` on and the place free or a phone
+      taking it from a non-phone (`hfp_may_connect`), SDP for the Hands-Free AG's RFCOMM channel (a client of our own,
+      continuation followed) and RFCOMM as the initiator (hfp.c `hfp_connect`: C/R flipped, the DLC's direction bit
+      0, PN asking credit flow, MSC, then the SLC as before).  A source that configures nothing within 12 s (Android
+      does after ~8 s, from memory of Fluoride's BTA_AV_SIGNALLING_TIMEOUT_MS; iOS waits for the sink) is configured
+      by us: DISCOVER, GET_CAPABILITIES, SBC intersected with ours (`sbc_pick`), SET_CONFIGURATION, OPEN, the media
+      channel.  Collisions on a link we paged (both sides opening AVDTP or RFCOMM): a channel of ours already
+      configured wins, else ours is closed (`chan_close`, or `drop` until its answer); a request of ours unanswered
+      for 10 s gives its slot back.  hfp.c: a session of ours that fails (DM, no answer, closed) hands the place to a
+      phone that waits, as a phone's own end does (`place_over`); a phone taking the place from a box we connected
+      closes our L2CAP channel there; a gateway's own DLC while ours is set up is refused.  Setting
+      `bluetooth_reconnect` (Music & Bluetooth › Connections, on, exported).  `tests/fake_bt_reconnect.py` (a
+      controller that answers pages, a quiet gateway phone, an Android-like box; `HASSMIC_RECONNECT_SCALE` divides
+      the times): the order, the backoff while away, auth and encryption, SDP with continuation, RFCOMM as initiator
+      to the SLC, our configuring for a quiet source and leaving it to one that configures, lost/left/closed
+      profiles, a link that comes and goes, a restart, the setting off at start, a forgotten key, an AVDTP collision,
+      a refused DLC.  Not in a test: the setting switched at run time, the gates (streaming, a call, a round and its
+      cancel, pairing, the speaker), give-up, PN without credit flow, the place handed to a waiting phone after our
+      session.  **Open:** not tried on an Echo with a real phone; what a page costs a stream it runs beside (the
+      5 min is a guess); whether a phone refuses or ignores a call back while its own reconnect runs (collisions in
+      the air, not only in L2CAP); the box and a phone both wanting the one A2DP stream (the second is refused, as
+      before); "Connected to <phone>" spoken at every call back, also after a night's update restart.
+- [x] Bluetooth proxy: a link's end before its slot (issue #352, 2026-12-13): HA logged "Reconciling stale connection to
+      <addr>: not in allocated list []" ~8 s after each SwitchBot Lock Ultra action (a Dot 2).  `free_conn()` gave the
+      slot back (`set_slot` -> connections free) before the caller sent connected=0; bleak_esphome takes a free list
+      without an address it holds connected as a stale link, untracks the client and runs its disconnect handler
+      itself, then the real connected=0 comes.  ESPHome sends `send_device_connection` first, then `set_address(0)`'s
+      connections free: `conn_end()` does that on every proxy path (HA's disconnect, the device's, a connect failed or
+      refused, dropped while waiting, a close never confirmed, the controller lost).  `tests/fake_ha_bt_proxy.py`
+      holds the order for HA's disconnect, the device's (Disconnection Complete 0x08) and a failed connect (LE
+      Connection Complete 0x3e); all three failed with the old order.  Not tried with a lock.
 - [x] Bluetooth proxy as a feature (issue #152, 2026-11-09): setting `bluetooth_proxy` (Features, on by default, exported).
       Disabling HA's entities left the scanner: HA subscribes to raw advertisements whenever the device info carries
       proxy flags. Off: `proto_esphome.c` `bt_proxy()` leaves fields 11, 15 and 18 out of the device info, refuses
@@ -331,6 +419,15 @@ Run in this order. Each step says what it proves.
       name and a "Note" row on System edit it; the tab's title, the Echos page and the overview show it; the name is a
       menu of the other Echos (the Echos page's `others`, read again on opening when a round is over 30 s old)
       linking to the same `#/page` on each. `tests/fake_web.py`; the layout in Chromium (desktop, phone, login).
+      The same note now labels peers in "Log in through…", arbitration and pairing warnings, and Drop In (including
+      the Show's caller label). The peer's `/api/hello` supplies the label: use the note, then the fixed name, then the
+      node identifier if neither is available. The label is display-only; Home Assistant and Drop In still use the
+      same names and identifiers, with no `/api/name` endpoint.
+      **Use the note as the Bluetooth name** (Music & Bluetooth) is off by default because anyone in range can read
+      the advertised name. It is saved on this Echo and not exported. When enabled, the controller's local name,
+      inquiry response and Improv scan response use the note. Edits apply without restarting; turning it off or
+      clearing the note restores the fixed name. `tests/unit/web_peer_labels_test.js`; `tests/fake_improv.py` (simulated
+      controller, including UTF-8 shortening in the scan response).
 - [~] Ducking depth and multi press (2026-11-08): `DUCK` (a sixth, -15.6 dB) was fixed; the setting `music_duck` (0..60 dB, default 16,
       about the old 15.6) is the target of `music_duck()`'s glide in sendspin.c and a2dp.c, read through `settings_duck_gain()` (any thread).
       Reason: over a loud audiobook 15.6 dB left too little voice for STT. Setting `multi_press` (off): the action button pressed
@@ -782,6 +879,18 @@ Run in this order. Each step says what it proves.
       the page's warning on every page (app.js `keyCallout`) and `clockCallout`'s reason.  README asks for 2026.8;
       GUIDE "The encryption key" has the manual key.  `fake_ha_esphome_timers.py`: a link that never subscribed does
       not count, HA's does, gone once keyed.
+      A link that stops reading (2026-12-13, issue #358; reporter's three Echos on weak Wi-Fi: 59, 13 and 0 capture
+      stalls of 1 s or more in a boot): every message was written under `core_lock`, each write up to SO_SNDTIMEO's 5 s,
+      so a peer that took nothing stalled the capture (`a block took 10003 ms`, micAsr status 112), the other clients and
+      Home Assistant's reconnect, whose `VoiceAssistantConfigurationResponse` (5 s) timed out; HA 2026.12's
+      `assist_satellite.async_added_to_hass` catches `TimeoutError` only, not aioesphomeapi's `TimeoutAPIError`, so the
+      link stayed up without a satellite until it dropped.  Now `send_to` frames (and encrypts) into the client's queue
+      (`struct outq`, `out_put`: whole messages or the link closed, 1 MB at most) and a writer thread per link writes it
+      without a lock; SO_SNDTIMEO 15 s on ESPHome links (`OUT_STALL_S`), a link closing still sends 2 s of what waits.
+      `fake_ha_esphome_address.py`: a client with a 4 kB receive window asks for the entity list 2000 times and reads
+      nothing; before: HA's `device_info` 5.01 s, `a block took`; after: 0.00 s, none, that link closed at 1 MB.
+      SO_SNDTIMEO ends only a write that made no progress: a peer that takes a little at a time is closed only once 1 MB waits for it.
+      A thread more per link (4 links at most).  Wyoming still writes under the lock (one client).  Not on a device yet.
       Found on the way: every push update left one more `lockdown.sh watch` running (18 on the device; `main.sh firewall` re-runs
       by exec without stopping the old one), and the satellite's one-shot `lockdown.sh` rebuilt the chain concurrently with the
       watcher (duplicate rules seen). Now `main.sh firewall` kills earlier watchers first and the satellite runs
@@ -1399,6 +1508,25 @@ Run in this order. Each step says what it proves.
       ended the run.  "on" never shows it, its sound falls in the lead-in's 800 ms, which that VAD cannot hear.  Now
       Home Assistant gets silence while the sound "auto" played is in the audio (`wake_auto_quiet`, the sound's span
       in `sound_in` to 250 ms past its end); people speak once it has played.
+      The word's tail (2026-12-09, a reporter's micAsr, German "Alexa" from 3 m, talker -50, floor -69 dBFS, 12
+      runs): after the aligned end the level stays over the line (the floor + 6 dB there) for 90-150 ms, Amazon's VAD
+      says speech for 130-210 ms, so the tail alone made `SPEECH_FRAMES` and every run was "speech followed" at 80 ms,
+      0 of 5 pauses (also after 10 s).  Now counting starts after `TAIL_QUIET` 30 ms under the line or `TAIL_MAX`
+      400 ms (the wait still from the word's end): their replay 4 -> 12 of 12; real speech came 230 ms or more after
+      the word.  The tail's length does not tell it from a command said in one breath (a vowel 5 dB over the talker,
+      RT60 1 s: 333 ms over the line; a first try that took 300 ms over the line for the talker took that for speech,
+      and dropped commands under ~230 ms, review), its shape does: a tail only falls, the next syllable rises.
+      `RISE_FRAMES` 2 frames `RISE_DB` 8 over the tail's lowest frame end it as the talker, counted from there.
+      Synthetic probes (not in the tree; wakeauto_test.c's `tail()` tone with a new random level every 10 ms, 200 runs
+      a setting, seeds varied; review's and ours): a loud vowel's tail (talker -40, -35 -> -71 dB over 0.6 s) taken
+      for speech at +-2..4 dB ripple never, +-5 about once, +-6 16-25 %, +-7.5 65-73 %; a short one (talker -50, -50
+      -> -75 over 0.3 s) +-6 4 %, +-7.5 16 % (the unit test runs +-3 20 times); a command after an 8 dB dip at +-3 dB
+      ripple, rising 10 dB: 100 ms missed 41 of 200, 200-400 ms 1-4;
+      rising 14 dB: none.  The limit (review): one syllable glued to the word, at its peak as the word ends and only
+      falling, is a tail by its level, the sound after it (as "on", the request whole; a unit test pins it), and with
+      `-w remote` a command under way at the detection that ends within 400 ms without another syllable the same.  No
+      cue in the level separates those; Amazon's VAD says speech on the tail too.  Own sound in the tail is neither
+      speech nor quiet.  Not done: real rooms' tails and ripple (the reporter offered per-frame levels).
       `tests/unit/wakeauto_test.c`, `tests/fake_ha_wake_sound.py` (a 2.5 s talker / 5 s room loop, each run judged by
       what Home Assistant got after the lead-in; `HASSMIC_FAKE_ECHO`: none of the sound's echo after "auto"'s, some
       after "on"'s).  Not done: on a device (the 1 s and the 15 dB in real rooms; with
@@ -1430,6 +1558,36 @@ Run in this order. Each step says what it proves.
       off, 4096: the 128 ms, and the block in hand comes out as one 1600-byte chunk that passes for the first live one),
       `fake_ha_esphome_timers.py` ("Alexa, stop." stops a ring), `micend_test.c` (the word sent too, a 1 s wait, the
       command: ends after it; counted, it would end in the wait).
+- [~] Home Assistant's wake word audio (2026-12-08; Home Assistant 2026.12, ESPHome API `VoiceAssistantFeature`
+      `WAKE_WORD_AUDIO` 1 << 7). Home Assistant subscribes with the flag of that name (`SubscribeVoiceAssistantRequest`
+      field 2, 8) only while its `voice_support` (labs "next generation voice" and the Voice support app) can verify every
+      active wake word; aioesphomeapi hands `wake_word_audio` to Home Assistant only then, and only with a non-empty
+      `wake_word_id`. Advertised with a local wake word (`va_features`); while subscribed every wake word run is
+      `replay_whole`, the start held until the capture thread knows `talker_from` and sent there as `start_wake(bytes)`:
+      field 6 the active wake word's id (`core_wake_id`, the slot named as the phrase), field 7 the bytes from 100 ms
+      ahead of `kw_begin` to `talker_from`. The 800 ms lead-in goes after those bytes (`mic_out` `wake_split`, counted on
+      what goes out, so earsup and RNNoise holding audio do not move it): Home Assistant skips `wake_word_audio_ms`
+      ahead of its audio enhancement, VAD and STT (`default_pipeline.py` `_skip_audio`) and gets lead-in + command as
+      without the word. Where the app accepts the word Home Assistant skips to the app's own end of it instead (voice_support
+      `WakeWordAccepted.wake_word_audio_ms`, "the verified boundary replaces the satellite detection time", whole 10 ms
+      chunks): one earlier than ours leaves the word's tail ahead of the lead-in, one later shortens the lead-in by
+      that much. The app's models are named by phrase (`normalize_wake_word`: "alexa", "okay_nabu"), so Amazon's words
+      are checked only once the app has a model of that name. The word's bytes are made whole 10 ms by starting
+      the replay up to 9.9 ms earlier: Home Assistant floors them to ms, then to whole 10 ms chunks, and the rest of a
+      word of 572.5 ms went ahead of the lead-in. Phrase, id and `kw_begin` are taken at `pipeline_start` (`held_phrase`,
+      `held_id`, `run_kw_begin`): `on_wake` writes them at every detection, and one heard while the start was held (the
+      other slot's word, a command that begins with one) named that word to Home Assistant and moved the replay onto it
+      (review of #323; `run_kw_begin` also for the setting alone, where the replay moved the same way). Not changed: a
+      run ended while its start is held (button, mute, "stop") still sends end of audio and `start=false` for a run Home
+      Assistant never got; it has no task for it (or aborts the one a new start would have replaced), and `cancelled`
+      and `quiet_abort` are reset at the next start. `WAKE_WORD_REJECTED` (event 13): a quiet end, the "Wake word"
+      event `rejected`, a new type (`no_speech` is the word taken and nothing said after it). The setting alone,
+      unsubscribed: unchanged (the bytes would be dropped by aioesphomeapi). Tests: `fake_ha_esphome.py` (feature flags
+      189; with `wake_word_audio=True`: id `alexa`, 580 ms = 18560 bytes, the word then 25600 bytes of silence, the
+      setting's 24000 bytes replayed and the 256 put ahead), `fake_ha_esphome_buttons.py` (a refused word: `detected`,
+      `rejected`, no error ring, the next run's events its own); the PC tests on aioesphomeapi 46.30.0 (Home Assistant 2026.12's), uv's
+      lock limited to Linux (46.30 cannot be resolved for an Intel Mac). Echo Show 8 (2nd gen), unsubscribed: requests
+      as before. Not done: a run with Home Assistant subscribed (needs the Voice support app with a model for the word)
 - [~] End of request heard on the Echo (issue #66, 2026-10-28; experimental, setting `end_of_request`, off by default;
       `micend.c`). Reporter (Dot 2, busy kitchen, Scribe v2): "Alexa, next" came out as "Next. Eat some food please
       Now", capture 3.58-5.78 s; four of five runs that evening had others' talk after the command. HA's VAD ends on
@@ -5148,20 +5306,20 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
 - [ ] **No USB serial at the install, 2026-11-30** (asked of the firebreak fork upstream, bboe/firebreak#202: no bundle built
       for one unit, no serial typed at the install).  Only one line of one image ever carried a serial, the recovery's USB gadget
       in `init.recovery.usb.rc`; it reports `ro.serialno` now.  `cannoli_twrp.pack`, `cannoli_os.build` and `laser_os.build` take
-      no `--serial` and their manifests carry none; firebreak reads the serial from the loader it starts in RAM (on Laser it also
+      no `--serial` and their manifests carry none; gamer-firebreak reads the serial from the loader it starts in RAM (on Laser it also
       finds the Echo by it over adb after the boot, as the one serial given on 2026-11-26 served both), records it in the Cannoli
       backup and takes a bundle made for any serial.  Both device READMEs lose their "find the USB serial" step.  Tests and lint
-      pass in the four repositories (firebreak: 1758 on Python 3.12 and 3.14); nothing pushed.  Open: none of it has run on an
+      pass in the four repositories (gamer-firebreak: 1758 on Python 3.12 and 3.14); nothing pushed.  Open: none of it has run on an
       Echo — that the recovery's `ro.serialno` holds the Dot's serial is to be read at the next recovery build, and an install
       with no serial given on each model.
-- [ ] **Firebreak builds nothing from the user, 2026-11-30** (the rest of bboe/firebreak#202: nothing to build, the pieces downloaded and
+- [ ] **gamer-firebreak builds nothing from the user, 2026-11-30** (the rest of bboe/firebreak#202: nothing to build, the pieces downloaded and
       pinned as boot-root.zip is).  Measured, all on this machine: the TWRP tree builds end to end on Arch from an empty `work/` (26 GB
       synced, recovery compiled in 1 min 43 s); the publishable recovery is its ramdisk and headless graphics library, which contain
       nothing of Amazon's, as `cannoli_twrp.prebuilt` packs them (`twrp-cannoli-3.7.0_9-0-2026-11-30.zip`, 11,723,559 bytes,
-      `124f8820…579c`, the same from a second run); `boot_b.img` keeps Amazon's kernel and is never published.  Firebreak now makes the
+      `124f8820…579c`, the same from a second run); `boot_b.img` keeps Amazon's kernel and is never published.  gamer-firebreak now makes the
       five loaders and packs the recovery itself (`firebreak/cannoli_build.py`) and, given the 2026-11-20 bundle's own inputs, makes all
       eight of its images byte for byte; `cannoli-upgrade` downloads the pinned 8349 OTA and reads the nine images out of it with
-      firebreak's own reader, the same bytes `payload_dump.py` writes.  `ubivol` rebuilt from its source with NDK r21e is the bundle's,
+      gamer-firebreak's own reader, the same bytes `payload_dump.py` writes.  `ubivol` rebuilt from its source with NDK r21e is the bundle's,
       byte for byte.  The ramdisk differs from the 2026-11-14 build only in the build's date and the account and machine it names
       (`ro.build.user`, `ro.build.host`); it has not run on a Dot.  Decided the same day (Julian): today's ramdisk is taken as working,
       since nothing else differs; a published one names neither an account nor a machine; keyless adb stays.  So the TWRP tree's
@@ -5170,7 +5328,7 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       the build after a new commit in the tree had failed in `repo sync` (the shallow manifest checkout); `build.sh` takes that one
       checkout whole now.  Open: where the keyless `adbd` comes from when no bundle is built, and `system_a`, which is to be repacked
       on the Dot in TWRP from `/data` with a static `mksquashfs` and `magiskpolicy` and has not been tried.  The remaining route work
-      (the recovery and `ubivol` pins in Firebreak, the repack, the device plugin with its Unlock plan, the upgrade state, the
+      (the recovery and `ubivol` pins in gamer-firebreak, the repack, the device plugin with its Unlock plan, the upgrade state, the
       `brhgptlk` step) waits on those.
 - [ ] **The keyless `adbd` is ours to publish, 2026-11-30** (asked: may Google's emulator daemon be published, and if not, build it).  Google's SDK
       terms pass a component under an open-source licence on under that licence, and Google's own notices name the daemon Apache-2.0.  Built here from
@@ -5194,20 +5352,20 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       user, unsquashfs applies the umask); the seven edited files are rewritten in place, which keeps each inode's attributes, and equal
       `cannoli_os.system`'s byte for byte; `magiskpolicy` under qemu gives the builder's `sepolicy` byte for byte; the ARM `mksquashfs`
       and the PC's build the same 119,918,592 bytes.  mksquashfs's append mode is no use (it leaves duplicate directory entries, the old
-      file first), so the image is built whole.  Firebreak: Cannoli is a device plugin now (`firebreak/devices/cannoli.py`) with a declared
+      file first), so the image is built whole.  gamer-firebreak: Cannoli is a device plugin now (`firebreak/devices/cannoli.py`) with a declared
       plan (loader, TWRP to slot B, loader, reboot, the upgrade, the backup, the repack, three writes to slot A, loader, reboot), and
       `unlock --device cannoli` and `stock --device cannoli` are its two targets; `--bundle`, `--serial`, `--check`, `--backup` and
       `cannoli-upgrade` are gone for it (Laser keeps its options).  Found on the way: `brhgptlk_0..3` are raw MTD partitions, not UBI
       volumes, so they are written with recovery's `flash_image` and read with `dump_image`, and only those that differ from 8349's.
-      Tests and lint pass (firebreak 1800 on Python 3.12 and 3.14, OS builder 86).  Open: none of it has run on a Dot (the published
+      Tests and lint pass (gamer-firebreak 1800 on Python 3.12 and 3.14, OS builder 86).  Open: none of it has run on a Dot (the published
       recovery archive, the daemon built for publishing, the recovery without a serial, the repack on the Dot, the upgrade and the
-      bootloader step inside the install, `stock`), and the four releases firebreak's pins name are staged, not published.  And the port:
+      bootloader step inside the install, `stock`), and the four releases gamer-firebreak's pins name are staged, not published.  And the port:
       nothing puts it on a Dot rooted this way.  It went on only baked into the OS builder's bundle, `scripts/install-system.sh` refuses
       `cannoli-ubi`, and bboe/firebreak#202 asks for nothing of this port in `/system`.  Two ways, not decided (Julian's call): a
-      separate, optional firebreak step that repacks this port's update bundle in as the builder did, which needs this checkout for its
+      separate, optional gamer-firebreak step that repacks this port's update bundle in as the builder did, which needs this checkout for its
       policy rules; or a small hook in the rooted stock that starts the port from `/data` after boot, its policy rules baked in.  The
       device page says so up front and keeps the old route's steps folded away.
-      Run afterwards against the real cached inputs, with no Dot: firebreak's own check stopped on `brhgptlk_0`, whose image starts with
+      Run afterwards against the real cached inputs, with no Dot: gamer-firebreak's own check stopped on `brhgptlk_0`, whose image starts with
       MediaTek's `NANDCFG!` header and not with Android's boot image magic, as the check assumed (the test fixtures carried the same wrong
       guess).  Every image the route writes is pinned by size and SHA-256 now (`STOCK` in `firebreak/cannoli.py`); the bootloader's is
       `86e7da89…`, the one written by hand, and the others equal what `payload_dump.py` read out of the OTA.  From the published recovery's
@@ -5217,14 +5375,14 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       `/sepolicy` included, `u:object_r:rootfs:s0`; `/system/etc/hosts` `u:object_r:system_file:s0`.  The repack insists on both now, so a
       `/data` mounted with one label for all cannot pass; it drops the stock image once its tree is out (253 MB unpacked, so `/data` holds
       about 385 MB at the peak); and `unsquashfs` and `mksquashfs` get half an hour where other recovery commands get three minutes, and
-      say what failed when they do.  The four staged files sit in firebreak's cache under their pinned names, hashes checked, so a Dot can
+      say what failed when they do.  The four staged files sit in gamer-firebreak's cache under their pinned names, hashes checked, so a Dot can
       be tested before anything is published.  Then the data partition: recovery mounts none, since its mount table names
       `/dev/storage/by-name/userdata`, a link only Amazon's own `init.nand.ubi.rc` makes (`ubi0_12`, per that script: `uboot_a` 0,
       `uboot_b` 1, `tee1` 2, `tee2` 3, `idme_nand` 4, `persist` 5, `misc` 6, `boot_a` 7, `boot_b` 8, `system_a` 9, `system_b` 10,
-      `cache` 11, `userdata` 12, `mcupm_a` 13, `mcupm_b` 14, `scp_a` 15, `scp_b` 16).  Firebreak mounts it now, `ubifs` with stock's
+      `cache` 11, `userdata` 12, `mcupm_a` 13, `mcupm_b` 14, `scp_a` 15, `scp_b` 16).  gamer-firebreak mounts it now, `ubifs` with stock's
       `noatime,nosuid,nodev`, and asks for room from the stock image's own numbers: 131 MB beside the 253 MB tree unpacked from it, then
       the tree beside the 120 MB image, a tenth for UBIFS: 415 MiB, where 800 MB was asked for before, which no Dot has.  That no volume
-      is larger than 512 MiB follows from the inventory firebreak ran on the unit on 2026-11-20 (`backups/cannoli-keyless-20261120`,
+      is larger than 512 MiB follows from the inventory gamer-firebreak ran on the unit on 2026-11-20 (`backups/cannoli-keyless-20261120`,
       made through `Recovery.volumes()`), which refuses any volume above that and passed.  The check runs before the upgrade asks about
       the eFuse.  **Read on the unit over adb (2026-11-30, `scripts/adb-wifi.sh`; the Echo Show's `/api/hello` lists the household's
       Echos, the Dot at `192.168.103.82`; `secrets/ota.host` is the Show's): `/data` is `/dev/ubi0_12`, `ubifs
@@ -5234,22 +5392,22 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       `boot_a` and `boot_b` 53, `uboot_*` 4), and on this unit `system_b` is the 2022 launch image (2,834 inodes, made 2022-11-03),
       not 8349's.  The data partition holds 83 MB of this port (`/data/local` 64 MB, `/data/hassmic-system` 19 MB) and 69 MB of `davs`.
       So the repack on the Echo, as designed, cannot run on any Dot: the tree alone (253 MB) is larger than the data partition, and a
-      fresh Dot has no more of it.  Firebreak stops there before anything one-way and says so.  The ask of bboe/firebreak#202 (nothing
-      to build, no builder) still stands, so the image is to be made another way, not decided (Julian's call): on the PC, by firebreak
+      fresh Dot has no more of it.  gamer-firebreak stops there before anything one-way and says so.  The ask of bboe/firebreak#202 (nothing
+      to build, no builder) still stands, so the image is to be made another way, not decided (Julian's call): on the PC, by gamer-firebreak
       itself, in Python — the stock image's blocks copied as they are, only the metadata and the nine changed files written anew, the
       one policy patch still run by `magiskpolicy` in recovery's RAM, the result pushed to `/tmp` and written as the old route wrote
       its image — which needs no tool, no privilege and no room on the Dot, and runs on Windows too; or on the Echo, by a new static
       binary that does the same from a stream of the stock image, which keeps to the letter of the ask at the price of a component
       to publish.
-- [ ] **The image is built on the computer, and the port goes on as a layer, 2026-12-01** (decided, Julian's call: the best answer for firebreak and
-      for this port alike, complexity no object; nothing pushed, nothing published).  Firebreak reads the stock SquashFS image and writes the
+- [ ] **The image is built on the computer, and the port goes on as a layer, 2026-12-01** (decided, Julian's call: the best answer for gamer-firebreak and
+      for this port alike, complexity no object; nothing pushed, nothing published).  gamer-firebreak reads the stock SquashFS image and writes the
       rooted one in Python, on the PC (`firebreak/squashfs.py`: the layout of `mksquashfs`, checked against the reference tools on Amazon's
       image and on one they made, `unsquashfs -pf` descriptions alike), with the seven edits the OS builder made; the one policy patch is still
       `magiskpolicy`'s, run in recovery's RAM on the stock policy and then each step's rules; and before a byte goes to flash, recovery
       loop-mounts the image it holds and the Dot's kernel reads the changed files back.  A port is an optional layer
       (`unlock --overlay LAYER.zip`): a ZIP with `overlay.json` naming files (each taking the owner and label of a node the image holds), init
       files to import and policy steps — rules for `magiskpolicy`, or a mirror script that is given the printed rules and runs on the computer
-      firebreak runs on.  This port ships one made from its own release bundle (`scripts/overlay.py pack`): `hassmic-cannoli-overlay.zip`
+      gamer-firebreak runs on.  This port ships one made from its own release bundle (`scripts/overlay.py pack`): `hassmic-cannoli-overlay.zip`
       beside the bundle in every release, packed in CI's build job and held by the release job to that one's bytes; it holds what the OS
       builder baked in — the bundle's files under `/system/hassmic`, `update.pub`, the key the bundle is signed with (the
       release key's public half for a released one, which CI names; an owner's `secrets/update.pub` for one of their own, taken by
@@ -5261,20 +5419,20 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
       that image's policy rule for rule (27,881 printed lines alike once sorted; the binary differs in 1,158 bytes, the order of
       entries: another build of `magiskpolicy`, NDK r29 against r21e); the port's files have the builder's modes and labels and
       `system/bin`'s owner, root:shell, as `sysinstall.sh` writes them (the builder wrote root:root), and `/system/hassmic` carries
-      `system_file`'s label, which the builder's directory lacked; firebreak's `init.firebreak.rc` is imported before `/init.hassmic.rc`
+      `system_file`'s label, which the builder's directory lacked; gamer-firebreak's `init.firebreak.rc` is imported before `/init.hassmic.rc`
       and the builder's after it (both set the same three properties on boot).  Tests and lint pass on both sides (`tests/overlay_test.py`
-      here; firebreak's on 3.12 and 3.14).
+      here; gamer-firebreak's on 3.12 and 3.14).
       Corrected the same day, on Julian's word: no personal key of his in git or in a public layer.  `keys/update.pub` is out of the
       tree; a layer's `update.pub` is the key its bundle was signed with — the release key's public half in a released layer (CI names
       `RELEASE_PUB`), the owner's `secrets/update.pub` in one packed from a bundle of their own, which `scripts/overlay.py` takes by
       itself when it verifies the bundle's signature.  And the Dot runs nothing of the SquashFS tools now: they left the tools archive
       with their build (`cannoli-os-builder`, `repack-tools/` gone), which holds `magiskpolicy` alone, the same bytes as before:
-      `cannoli-tools-0ff82b74.zip`, 163,912 bytes, `7a637662…`, staged and pinned in firebreak (`tools-0ff82b74`, unpublished).
-      Then, on Julian's word that only firebreak, this port and the TWRP tree's prebuilt archive are left: cannoli-os-builder is
+      `cannoli-tools-0ff82b74.zip`, 163,912 bytes, `7a637662…`, staged and pinned in gamer-firebreak (`tools-0ff82b74`, unpublished).
+      Then, on Julian's word that only gamer-firebreak, this port and the TWRP tree's prebuilt archive are left: cannoli-os-builder is
       retired.  Its three publishable artifacts moved to `twrp_device_amazon_cannoli` with their scripts — `adbd/`, the daemon's
       manifest, patch and build, and `cannoli_twrp.adbd_prebuilt`; `cannoli_twrp.tools_prebuilt`, with the Magisk download it lacked
-      (`--fetch`); `ubivol/`, whose `build.sh` gives the staged `ubivol.img` byte for byte with echo-dot-assist's NDK — and firebreak's
-      pins name that tree's releases for all four files.  The hook's assembly (`uboot_buttons.S`) went to firebreak's assets, beside
+      (`--fetch`); `ubivol/`, whose `build.sh` gives the staged `ubivol.img` byte for byte with echo-dot-assist's NDK — and gamer-firebreak's
+      pins name that tree's releases for all four files.  The hook's assembly (`uboot_buttons.S`) went to gamer-firebreak's assets, beside
       the patch tables it explains.  The daemon's archive was not rebuilt: its notice still names cannoli-os-builder, whose script
       built it, and the packer keeps that text so a rebuild gives the same bytes.  Open: none of it has run on a Dot — the image
       built here, read back by recovery's kernel, the layer with it — and the four staged releases are still unpublished, now from
@@ -5283,17 +5441,17 @@ word and echo cancellation in a room, all checked on our unit (2026-11-15).
 
 - [ ] **First run on a Dot, 2026-12-01.** Julian's Dot, in recovery over the soldered wires; nothing pushed, nothing published.  `stock` wrote
       Amazon's 8349 to slot A, and slot A held the OTA's system, boot image and bootloader afterwards, by hash; the Dot came up in stock
-      Fire OS with adb off.  `unlock --device cannoli --overlay` then took firebreak's own loaders through the bootloader's USB loader
+      Fire OS with adb off.  `unlock --device cannoli --overlay` then took gamer-firebreak's own loaders through the bootloader's USB loader
       (the prompt had been hidden under a progress line, and `--device cannoli` had not named the route: both fixed that day), booted the
       published recovery, which names no builder, backed up slot A, slot B and `misc`, patched the policy in recovery's memory with the
       published `magiskpolicy`, built the image on the computer and pushed it — and stopped at the readback, twice, on things only a Dot
       could show.  (1) The writer padded nothing: an image of 125,032,367 bytes is cut to 125,031,936 by a block device, which holds
       whole 512-byte sectors, and the kernel refuses a filesystem whose `bytes_used` lies beyond its device.  `unsquashfs` reads files,
       not block devices, so every check without a Dot had passed.  The writer pads to 4 KiB now, as mksquashfs does; the image is
-      125,034,496 bytes, and four small images by the reference tool and firebreak's, mounted through a loop device on the Dot, showed
+      125,034,496 bytes, and four small images by the reference tool and gamer-firebreak's, mounted through a loop device on the Dot, showed
       which was which.  (2) This recovery's toybox 0.7.6 gives a loop device only to `losetup -fs` with the file in the same call; `-f`
       alone fails on every free device, and says so on stderr, which the shell never brought back: it does now, with its last line.
-      With both fixed, firebreak's own readback read every changed file of the real image back through the Dot's kernel, alike, in 5 s.
+      With both fixed, gamer-firebreak's own readback read every changed file of the real image back through the Dot's kernel, alike, in 5 s.
       The run again: slot A got the rooted image, the stock boot image and the rooted bootloader, read back and compared; select-a, and
       the reboot; the new system started (logd's file of that boot is on /data, 14 s after the reboot).  Then the route, seeing
       nothing on USB and the RAM loader's fastboot for a moment, went straight back into the bootloader stage 20 s into that first
@@ -6883,7 +7041,7 @@ Open, in this order:
 
 See `devices/laser/README.md`.  Started in a worktree of its own (branch `laser-port`, from 120b3f3).
 
-What one unit showed (stock 8349, rooted by Firebreak's laser route): laser's software is cannoli's
+What one unit showed (stock 8349, rooted by gamer-firebreak's laser route): laser's software is cannoli's
 build.  `libmixerAPI.so` and `libpryon.so` are byte-identical to cannoli's (`devices/laser/probe.md5`);
 the Alexa client is `puffin`, with aipc davs dbus inet ace_kvstore ace_group drmrpc system audio
 keystore cache shell ace_maplite, so `DAEMON_GROUPS` is cannoli's; `/dev/stpbt`, `btmanagerd`, the wake
@@ -6909,7 +7067,7 @@ them), and no Wi-Fi motion.
       16: the first boot from the install says so), and a Sendspin server on the LAN was connected,
       unpaired.
 - [x] **The install (2026-11-26).**  laser-os-builder `--port` baked `build/laser/hassmic.bundle` into
-      the image; Firebreak's route ran end to end on the unit: its check (the window, the loader's
+      the image; gamer-firebreak's route ran end to end on the unit: its check (the window, the loader's
       identity, the rescue rehearsal: the loader's `reboot` hung, the watchdog reset the Echo, the
       next window was caught), then `boot_b`, `uboot_b`, `system_b` as ten pieces and `misc`, and its
       checks of the booted Echo.  The route had a bug on its first run that day: `fastboot devices`
@@ -7395,7 +7553,7 @@ timing through Linux and the RPC (Phase 2.3 may end with CSL off); kernel featur
 See `devices/brownie/README.md`.  The Echo Dot 4 (B7W64E, the Kids Edition the same), worked out from the firmware
 alone (`update-kindle-brownie_mt8512_nand-NS6575_user_8349_0013323246980.bin`, payload unpacked with
 tools/payload_dump.py, the SquashFS with unsquashfs, boot.img's FIT and its 14 device trees): no Dot 4 has run the
-port.  Since then firebreak's route has rooted one Echo Dot 4, a stage at a time, and its command, run from that
+port.  Since then gamer-firebreak's route has rooted one Echo Dot 4, a stage at a time, and its command, run from that
 Echo's TWRP with the layer, has put the port on it; then `stock` and the whole command from stock ran on it, and the
 port was set up there: all at the end of this section.
 
@@ -7404,7 +7562,7 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
 `wlan_mt76x3_sdio`; `libmixerAPI.so` and `libpryon.so` byte-identical to laser's and cannoli's, the mixer daemon,
 `libasp.so` and PuffinApp builds of their own (`devices/brownie/probe.md5`); `fstab.mt8512` cannoli's but the names
 (NAND, UBI, a SquashFS system as root, A/B), U-Boot 2019.04 as a FIT with `hashed-nodes`: cannoli's route
-(firebreak, `INSTALL=cannoli-ubi`, the layer).  Every service of cannoli's device.conf is in brownie's init files.
+(gamer-firebreak, `INSTALL=cannoli-ubi`, the layer).  Every service of cannoli's device.conf is in brownie's init files.
 
 - [x] **Builds.**  `make DEVICE=brownie all`; with `STUBS=1` every binary byte-identical (`devices/brownie/stubs`,
       tools/mkstubs.sh).  Wi-Fi motion's module (`hassmic_rcpi4m.ko`, laser's `HM_KALLSYMS` way): the driver is
@@ -7413,7 +7571,7 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       stock modules'; `devices/brownie/Module.symvers` by `tools/kcrc.py --check` over every stock module and the
       boot image: laser's CRCs but `kallsyms_lookup_name` EXPORT_SYMBOL_GPL; every CRC the module carries is the
       kernel's.
-- [x] **The layer for any model firebreak roots.**  `device.conf` `LAYER=1` (cannoli, brownie); `scripts/overlay.py`
+- [x] **The layer for any model gamer-firebreak roots.**  `device.conf` `LAYER=1` (cannoli, brownie); `scripts/overlay.py`
       takes the model from the bundle's device.conf (PRODUCT, and LAYER=1 there) and packs
       `devices/<codename>/sepolicy.rules` as `<codename>.rules`; CI builds and publishes
       `hassmic-<codename>-overlay.zip` for each, `scripts/content-id.sh` hashes the layer where there is one;
@@ -7439,17 +7597,17 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       screws, above the amplifier (AR1); `docs/img/src/brownie-pads.typ` traced from it, the README's step 1.  Which
       pad is which name is read off the photo (the stack of three names beside the right column, TM92's pad the one
       of it without a cleared ring).  Wired since: an Echo Dot 4 answered on these pads, its boot loader caught by
-      firebreak's own listener, and was rooted through them.  `TM91`, a pad of the left column, carries 12 V: the
+      gamer-firebreak's own listener, and was rooted through them.  `TM91`, a pad of the left column, carries 12 V: the
       README says to tape over it first.
 - [x] **The second amplifier.**  The photographed board has the TAS5805M (TI's logo and "5805" on AR1): vendor
       mixer_paths.xml's "speaker-ti" sets "Master TAS5805m Playback Volume A" 110, one channel.  `speaker_gain_alt`
       as cronos': stock 110, 0.5 dB a step assumed, to 118 (+4 dB) until heard; spkgain.c takes whichever control
       card 0 has.  The control's range is not in a table of the Image (Amazon's driver; athena measured 0..158).
 - [x] **Read off a Dot 4.**  One Echo Dot 4, on Fire OS 8149 as it came, its boot loader reached over the pads and
-      rooted by firebreak's route a stage at a time, through firebreak's own functions (TWRP from slot B, the backup,
+      rooted by gamer-firebreak's route a stage at a time, through gamer-firebreak's own functions (TWRP from slot B, the backup,
       the policy tool and the UBI helper in that TWRP, the rooted image built and read back by the Echo's kernel, slot
       A written and read back, rooted Fire OS booted).  `devices/brownie/README.md`, "What a Dot 4 showed", has the
-      table: a DVT/PVT board (`Amazon Brownie DVT/PVT`, fdt-12, the tree firebreak's recovery boots), not the MP tree
+      table: a DVT/PVT board (`Amazon Brownie DVT/PVT`, fdt-12, the tree gamer-firebreak's recovery boots), not the MP tree
       this port was read from, and every path board.c names is there: the mute switch's state, /dev/stpbt,
       /proc/idme/bt_mac_addr, the wake word's manifest, the light sensor as iio:device1 with calibrated_lux, the
       twelve lp5036 color files, /system/etc/led_mute_ring_config.json, 70 earcon files, DL6's and UL5's PCM devices.
@@ -7462,8 +7620,8 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       the rooted boot loader's hook started TWRP, whose ring fills in TWRP's orange; with it up, rooted Fire OS; out
       of that TWRP, rooted Fire OS again.  Not read: the TEE volumes, left 8149's.
 - [x] **The image fits, on the PC.**  The stock `system_a` volume is 124,944,384 bytes, the stock image all of it;
-      firebreak's rooted image without a port is 114,307,072.  That tree with this port's layer (76 files, 6,816,079
-      bytes) applied by firebreak's own overlay code and written by its own SquashFS writer: 118,775,808 bytes,
+      gamer-firebreak's rooted image without a port is 114,307,072.  That tree with this port's layer (76 files, 6,816,079
+      bytes) applied by gamer-firebreak's own overlay code and written by its own SquashFS writer: 118,775,808 bytes,
       6,168,576 inside the volume, with the policy as the Echo runs it (the root rules; the port's own rules weigh
       kilobytes, as the root rules do: 12,288 in the image).  The rooted image read and written back unchanged came
       out alike.  No Dot involved.
@@ -7472,7 +7630,7 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
       key).  On a Dot in rooted Fire OS `firebreak unlock --device brownie --overlay` says it is rooted and writes
       nothing.  With the Dot in TWRP (Volume Up held at power-on) the command carries out the second half: it found the
       backup of the run through `stage_root` and validated it; `magiskpolicy` patched the policy in recovery with
-      Firebreak's root rules and the layer's four steps (rules, mirror, rules, mirror), dropping none; the image with the
+      gamer-firebreak's root rules and the layer's four steps (rules, mirror, rules, mirror), dropping none; the image with the
       layer 118,788,096 bytes; `system_a`, `boot_a` and `uboot_a` written and each read back; `select-a` started in the
       loader (the boot loader 23 s into its listening); rooted Fire OS with the port starting.  Two runs: the first
       wrote all three and stopped at the listening (no power cycle came in its three minutes), the second, from TWRP
@@ -7488,9 +7646,9 @@ IKCONFIG in it: MODVERSIONS, OVERLAY_FS=y, UBIFS, SQUASHFS), the MT7663 behind b
 - [x] **On a Dot: `stock`, the whole command from stock, set up.**  `firebreak stock --device brownie` put Amazon's
       8349 back on the Echo, which came up in stock Fire OS.  From that stock Echo `firebreak unlock --device brownie
       --overlay` ran in one go: TWRP to slot B through the boot loader's window, the backup, the image with the layer,
-      slot A written and selected, rooted Fire OS with the port running.  The recovery came from firebreak's cache (a
+      slot A written and selected, rooted Fire OS with the port running.  The recovery came from gamer-firebreak's cache (a
       build of twrp_device_amazon_brownie on that PC), not from its download: that tree has released none, and
-      firebreak's pin for it is empty.  Then, from boot.log: Improv over BLE from a phone, Wi-Fi joined, Home Assistant connected plaintext and set the Noise key, then encrypted (`setup: Home
+      gamer-firebreak's pin for it is empty.  Then, from boot.log: Improv over BLE from a phone, Wi-Fi joined, Home Assistant connected plaintext and set the Noise key, then encrypted (`setup: Home
       Assistant took this Echo on`), clock and time zone from Home Assistant, Sendspin paired with Music Assistant
       (`player role active (paired)`), the arbitration network of three other Echos joined (each key confirmed by
       Home Assistant's tag scan), rollback's `reached from the network`.  Over adb: SELinux enforcing,

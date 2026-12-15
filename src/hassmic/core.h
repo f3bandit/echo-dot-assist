@@ -76,6 +76,12 @@ struct proto {
     int (*peers)(uint32_t *addr, int max);
     int (*key_refused)(void);                   /* may be NULL: 1 while Home Assistant's link is up that sent the device
                                                  * key over plaintext and was refused (before 2026.8: issue #310) */
+    /* may be NULL (Wyoming): start() for a run whose audio opens on the wake word itself (main.c replay_whole): its
+     * first audio_bytes are the wake word, which the server leaves out of speech to text and its VAD (ESPHome's
+     * VoiceAssistantRequest wake_word_id and wake_word_audio_bytes, Home Assistant 2026.12) */
+    void (*start_wake)(unsigned audio_bytes, const char *phrase, const char *id);   /* phrase, id: the run's wake word */
+    int (*wake_audio_wanted)(void);             /* may be NULL: the server asked for the wake word's audio (ESPHome's
+                                                 * WAKE_WORD_AUDIO subscription flag) */
 };
 extern const struct proto proto_wyoming, proto_esphome;
 
@@ -119,6 +125,7 @@ void core_pipeline_finish(void);
 int  core_follow_up(void);                       /* the pipeline being started answers a question: no wake word stage, even with -w remote */
 void core_restart_after(void);                  /* start another pipeline once the current one has finished */
 int  core_wake_run_ended(int failed);            /* lock held: a run ended during a reply; 1: the one that only listened for the wake word */
+void core_wake_clip_outcome(const char *event);   /* lock held: what Home Assistant said of this run's own wake word, onto its clip (wakeclip.h) */
 void core_run_over(void);                        /* lock held: the run has ended while its reply is (about to be) spoken; with -w remote the wake word may cut it */
 int core_error(void);                   /* 1: it ended the run (0: a cancelled run's complaint, a reply plays) */
 /* Home Assistant heard no request (stt-no-text-recognized): the turn ends quietly, without core_error's ring */
@@ -174,6 +181,7 @@ int  core_wake_set(const int *list, int n);      /* these active (duplicates and
                                                     none is left (nothing changes) */
 int  core_wake_max(void);                        /* how many may listen at once */
 const char *core_wake_phrase(void);              /* the name of the one that started the run (the button: the first) */
+const char *core_wake_id(void);                  /* its model id ("" when no wake word heard yet); lock held */
 /* The engine (lock held): Amazon's (the model's own), microWakeWord (models in state/mww, mww.h), or Home Assistant's
  * (the mic streams, it listens: needs a restart either way, asked for here); the wake word list is the engine's.  -1
  * reads; microWakeWord without a model, or a change while hassmic.conf says -w remote, is refused (the engine stays) */
