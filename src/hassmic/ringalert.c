@@ -108,7 +108,10 @@ int ringalert_tick(void)
         if (left < 0) left = 0;
         int lit = t->length_ms > 0 ? (int)((left * n + t->length_ms - 1) / t->length_ms) : n;
         lit = lit < 1 ? 1 : lit > n ? n : lit;
-        colour(&want, 0, 90 / 255.0f, 1, RING_E_NONE, lit * 100 / n);
+        colour(&want, 1, 212 / 255.0f, 0, RING_E_NONE, lit * 100 / n);   /* yellow, #FFD400 as the band's */
+        /* the share left, finer than the LEDs: the band draws it as it is (ring.h timer_pm), the ring by its fill */
+        long long pm = t->length_ms > 0 ? (left * 1000 + t->length_ms - 1) / t->length_ms : 1000;
+        want.timer_pm = pm < 1 ? 1 : pm > 1000 ? 1000 : (int)pm;
         on = 1; snprintf(text, sizeof text, "timer %s%s", t->name, t->paused ? " paused" : "");
     }
     else if (level == RA_PROBLEM) { colour(&want, 1, 170 / 255.0f, 0, RING_E_SPIN, 100); on = 1; snprintf(text, sizeof text, "problem"); }

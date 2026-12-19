@@ -139,6 +139,7 @@ static void runner(struct rgb *led, long long t, int lap, struct rgb c, float ta
 #define VIOLET   0x6000C0                /* do_not_disturb at its peak (its file is dim: 0c0019 at the brightest LED) */
 #define ORANGE   0xFF5500                /* setup-mode's */
 #define RED      0xFF0000
+#define YELLOW   0xFFD400                /* a timer's countdown on the band (timer_px): seen across the room */
 #define WHITE    0xFFFFFF
 
 static atomic_int level_db = -1000;      /* the talker, dBFS x 10, from the pipeline's audio (ring_level) */
@@ -334,6 +335,17 @@ static int render_px(int p, struct rgb *row, int w, long long t, int arg, float 
         row[x] = c;
     }
     return 1;
+}
+
+/* A timer counted down (ring.h timer_pm, from ringalert.c): a yellow bar from the left edge to the share left, a soft
+ * end a few pixels wide, a faint yellow track for the rest, so the whole length still reads */
+static void timer_px(struct rgb *row, int w, int pm)
+{
+    float end = pm / 1000.f * w, soft = 6;
+    for (int x = 0; x < w; x++) {
+        float v = smooth01((end - x) / soft + 0.5f);
+        row[x] = scale(hex(YELLOW), 0.12f + 0.88f * v);
+    }
 }
 
 /* ---------------------------------------------------------------- state */
@@ -830,6 +842,7 @@ static void *band_thread(void *arg)
         int native = 0;
         if (!designed) {
             if (p < P_COUNT) { native = w <= MAX_W && render_px(p, row, w, now - at, arg_, loud); if (!native) draw(p, led, now - at, arg_, loud); }
+            else if (!blink && l.timer_pm > 0 && w <= MAX_W) { timer_px(row, w, l.timer_pm); native = 1; moving = 0; }
             else if (l.on || blink) { light_draw(&l, blink, led, now); moving = blink || l.effect != E_NONE; }  /* a still
                                                      * light: no frames 60 times a second, the 1 s wait below takes a new level */
             else { all(led, hex(0)); moving = 0; }

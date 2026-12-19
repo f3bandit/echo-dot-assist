@@ -15,6 +15,9 @@ struct ring_light {
     int effect;                             /* index in ring_effects */
     int fill;                               /* 0..100 %: that share of the LEDs lit, the rest dark (issue #57) */
     int nleds;                              /* > 0: LED by LED instead (Home Assistant's action), from the fill's start */
+    int timer_pm;                           /* a timer counted down (ringalert.c): the share left, 1..1000; 0 none.  The
+                                               band (ring_band.c) draws it as a yellow bar shrinking to the left, pixel by
+                                               pixel; the ring keeps its blue fill, LED by LED */
     unsigned char led_rgb[RING_LEDS_MAX][3];        /* as seen, 0..255; black: that LED off */
 };
 /* The effects only the live ring draws (ringlive.c), after the palette's five in ring.c's list */
