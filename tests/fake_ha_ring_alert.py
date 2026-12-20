@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The ring's alerts (ringalert.c) against build/hassmic-host, as Home Assistant: the actions ring_alert, ring_timer and
-ring_timers_clear and the "Ring alert" sensor; a yellow spin for a problem, the timer's blue countdown over it (an LED
+ring_timers_clear and the "Ring alert" sensor; a yellow spin for a problem, the timer's yellow countdown over it (an LED
 less as it runs down, held while paused), the yellow back when the timer runs out, a red spin over both, Home
 Assistant's own light under all of them and back after, the Echo's own (the wake word) over all of them."""
 import asyncio, os, re, signal, subprocess, sys, tempfile
@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fake_ha_ring import stock, check, until, HOST          # noqa: E402
 
 PORT = 16987
-YELLOW, RED, BLUE = "hassmic_spin_03f0", "hassmic_spin_00f0", "15f0"
+YELLOW, RED, TIMER = "hassmic_spin_03f0", "hassmic_spin_00f0", "03f0"   # the timer: yellow LEDs, solid
 
 
 async def main():
@@ -45,7 +45,7 @@ async def main():
             (on.add if op == "-s" else on.discard)(n)
         return on
 
-    def blue_leds(): return sorted(int(m.group(1)) for n in shown() if (m := re.fullmatch(rf"hassmic_led_(\d+)_{BLUE}", n)))
+    def timer_leds(): return sorted(int(m.group(1)) for n in shown() if (m := re.fullmatch(rf"hassmic_led_(\d+)_{TIMER}", n)))
 
     try:
         c = None
@@ -74,23 +74,23 @@ async def main():
         check(shown() == {YELLOW} and text() == "problem", f"problem: a yellow spin over the light ({shown()}, {text()})")
 
         await c.execute_service(svc["ring_timer"], {"name": "coffee", "remaining": 4, "length": 12, "paused": 0})
-        await until(lambda: len(blue_leds()) == 4 and text() == "timer coffee")
-        check(len(blue_leds()) == 4 and YELLOW not in shown() and text() == "timer coffee",
-              f"a timer over the problem: 4 s of 12 is 4 LEDs in blue, the yellow gone ({blue_leds()}, {text()})")
-        await until(lambda: len(blue_leds()) == 3, 3)
-        check(len(blue_leds()) == 3, f"an LED less as it runs down ({blue_leds()})")
+        await until(lambda: len(timer_leds()) == 4 and text() == "timer coffee")
+        check(len(timer_leds()) == 4 and YELLOW not in shown() and text() == "timer coffee",
+              f"a timer over the problem: 4 s of 12 is 4 yellow LEDs, the yellow spin gone ({timer_leds()}, {text()})")
+        await until(lambda: len(timer_leds()) == 3, 3)
+        check(len(timer_leds()) == 3, f"an LED less as it runs down ({timer_leds()})")
 
         await c.execute_service(svc["ring_timer"], {"name": "coffee", "remaining": 2, "length": 12, "paused": 1})
-        await until(lambda: len(blue_leds()) == 2 and text() == "timer coffee paused")
+        await until(lambda: len(timer_leds()) == 2 and text() == "timer coffee paused")
         await asyncio.sleep(1.5)
-        check(len(blue_leds()) == 2 and text() == "timer coffee paused", f"paused: held at 2 LEDs ({blue_leds()}, {text()})")
+        check(len(timer_leds()) == 2 and text() == "timer coffee paused", f"paused: held at 2 LEDs ({timer_leds()}, {text()})")
 
         await c.execute_service(svc["ring_alert"], {"level": "emergency"})
         await until(lambda: shown() == {RED} and text() == "emergency")
         check(shown() == {RED} and text() == "emergency", f"an emergency over the timer: a red spin ({shown()})")
         await c.execute_service(svc["ring_alert"], {"level": "problem"})
-        await until(lambda: len(blue_leds()) == 2 and RED not in shown())
-        check(len(blue_leds()) == 2 and RED not in shown(), "the emergency over: the paused timer again")
+        await until(lambda: len(timer_leds()) == 2 and RED not in shown())
+        check(len(timer_leds()) == 2 and RED not in shown(), "the emergency over: the paused timer again")
 
         await c.execute_service(svc["ring_timer"], {"name": "coffee", "remaining": 2, "length": 12, "paused": 0})
         await until(lambda: shown() == {YELLOW} and text() == "problem", 4)
@@ -113,7 +113,7 @@ async def main():
         await c.execute_service(svc["ring_timer"], {"name": "dinner", "remaining": 600, "length": 600, "paused": 0})
         await c.execute_service(svc["ring_timer"], {"name": "dryer", "remaining": 300, "length": 1200, "paused": 0})
         await until(lambda: text() == "timer dryer")
-        check(text() == "timer dryer" and len(blue_leds()) == 3, f"two timers: the one that ends first, 300 of 1200 s ({text()}, {blue_leds()})")
+        check(text() == "timer dryer" and len(timer_leds()) == 3, f"two timers: the one that ends first, 300 of 1200 s ({text()}, {timer_leds()})")
         await c.execute_service(svc["ring_timers_clear"], {})
         await c.execute_service(svc["ring_alert"], {"level": "none"})
         await until(lambda: shown() == {"hassmic_solid_08f0"} and text() == "none")
