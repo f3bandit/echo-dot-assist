@@ -94,6 +94,7 @@
 #include "mass.h"
 #include "musicsrc.h"
 #include "screen.h"
+#include "hatimers.h"
 #include <errno.h>
 #include <limits.h>
 #include <fcntl.h>
@@ -119,6 +120,7 @@ extern const int web_nassets;
 #define MAX_CONN    8
 #define MAX_CLIENTS 32               /* a browser has a key per Echo page it opened, and each Echo may know all of them */
 #define MAX_BODY    16384
+#define DASH_MAX    65536       /* the screen's dashboard (dash.conf), whole */
 /* HASSMIC_LOGIN_MS=<wait>[:<quiet>] for the tests (one number: the quiet time half of it) */
 static int LOGIN_MS = 60000;        /* a wait for the button lasts this long: a person reads the page, walks to the Echo, presses */
 static int QUIET_MS = 30000;        /* after any wait: no login of another browser that is not approved is armed for this long (login section) */
@@ -1290,7 +1292,8 @@ static int read_request(int fd, struct req *r)
      * everything else is a few lines */
     long max = !strncmp(r->path, "/api/artifact/chunk/", 20) || !strncmp(r->path, "/api/plugins/", 13) ? ART_CHUNK_MAX : !strncmp(r->path, "/api/mww/add/", 13) ? MWW_MODEL_MAX + 16384
              : !strncmp(r->path, "/api/ring/design/", 17) || !strcmp(r->path, "/api/ring/live") ? RD_TEXT_MAX
-             : !strcmp(r->path, "/api/timer-sound") || !strncmp(r->path, "/api/sound/", 11) || !strncmp(r->path, "/api/sound-pack/", 16) ? SOUND_CUSTOM_MAX : MAX_BODY;
+             : !strcmp(r->path, "/api/timer-sound") || !strncmp(r->path, "/api/sound/", 11) || !strncmp(r->path, "/api/sound-pack/", 16) ? SOUND_CUSTOM_MAX
+             : !strcmp(r->path, "/api/dash") ? DASH_MAX : MAX_BODY;
     if (cl < 0 || (cl > MAX_BODY && (cl > max || !approved_key(r->pub)))) return -2;
     if (!(r->body = malloc((size_t)cl + 1))) return -1;
     size_t have = n - hl < (size_t)cl ? n - hl : (size_t)cl;
@@ -2245,6 +2248,78 @@ static int seal2(const uint8_t pub[32], const char *ctr, const uint8_t *nonce, c
     }
     crypto_wipe(k, sizeof k); crypto_wipe(ek, sizeof ek); crypto_wipe(ks, sizeof ks);
     return 0;
+}
+
+/* /api/dash  GET   the screen's dashboard (dash.conf, docs/wiki/Dashboard.md) as it is: text, "" when there is none
+ *            POST  the whole file again (the page's Dashboard editor, or a copy from another Echo Show): checked line by
+ *                  line, the one it had kept as dash.conf.bak, written whole (a new file renamed over it), and the
+ *                  screen's dashboard and the timer helpers read it again at once.  Echo Shows only.  Signed */
+static const char *dash_path(void) { const char *p = getenv("HMUI_DASH"); return p ? p : "/data/local/hassmic/dash.conf"; }
+
+/* 0, or the first line that is not one dash.conf has (err: which, and why) */
+static int dash_check(const char *t, size_t n, char *err, size_t ecap)
+{
+    static const char *const kinds[] = { "ha", "skin", "pages", "names", "start", "storm", "saver", "view", "card", "item",
+                                         "camera", "media", "link", "word", "player", NULL };
+    int line = 0, views = 0, items = 0;
+    for (size_t i = 0; i < n; ) {
+        size_t e = i; while (e < n && t[e] != '\n') e++;
+        line++;
+        size_t l = e - i; if (l && t[e - 1] == '\r') l--;
+        if (l > 600) { snprintf(err, ecap, "line %d: longer than 600 characters", line); return -1; }
+        for (size_t k = i; k < i + l; k++)
+            if ((unsigned char)t[k] < 0x20 && t[k] != '\t') { snprintf(err, ecap, "line %d: a control character", line); return -1; }
+        if (l && t[i] != '#') {
+            size_t f = 0; while (f < l && t[i + f] != '\t') f++;
+            int known = 0;
+            for (int k = 0; kinds[k]; k++) if (strlen(kinds[k]) == f && !memcmp(t + i, kinds[k], f)) known = 1;
+            if (!known) { snprintf(err, ecap, "line %d: \"%.*s\" is not a line dash.conf has", line, (int)(f > 24 ? 24 : f), t + i); return -1; }
+            if (f == 4 && !memcmp(t + i, "view", 4)) { views++; items = 0; }
+            if (f == 4 && !memcmp(t + i, "item", 4) && ++items > 24) { snprintf(err, ecap, "line %d: more than 24 items on one page", line); return -1; }
+            if (views > 12) { snprintf(err, ecap, "line %d: more than 12 pages", line); return -1; }
+        }
+        i = e < n ? e + 1 : e;
+    }
+    return 0;
+}
+
+static void dash_api(int fd, struct req *r)
+{
+    if (!signed_ok(r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
+    if (!screen_present()) { respond_sjson(fd, r, 404, "{\"error\":\"not found\"}"); return; }
+    const char *path = dash_path(); char err[200] = "", ej[260], o[320];
+    if (strcmp(r->method, "POST")) {
+        FILE *f = fopen(path, "rb"); char *t = malloc(DASH_MAX + 1); size_t n = 0;
+        if (!t) { if (f) fclose(f); respond_sjson(fd, r, 503, "{\"error\":\"no memory\"}"); return; }
+        if (f) { n = fread(t, 1, DASH_MAX, f); fclose(f); }
+        respond_s(fd, r, 200, "text/plain; charset=utf-8", NULL, t, n); free(t); return;
+    }
+    if (dash_check(r->body, r->blen, err, sizeof err)) goto bad;
+    {
+        char tmp[300], bak[300];
+        snprintf(tmp, sizeof tmp, "%s.new", path); snprintf(bak, sizeof bak, "%s.bak", path);
+        FILE *f = fopen(tmp, "wb");
+        if (!f || fwrite(r->body, 1, r->blen, f) != r->blen || fflush(f) || fsync(fileno(f))) {
+            if (f) fclose(f);
+            unlink(tmp); snprintf(err, sizeof err, "could not write it: %s", strerror(errno)); goto bad;
+        }
+        fclose(f);
+        FILE *was = fopen(path, "rb");                  /* the one it had, kept once */
+        if (was) {
+            FILE *b = fopen(bak, "wb"); char buf[4096]; size_t k;
+            while (b && (k = fread(buf, 1, sizeof buf, was)) > 0) fwrite(buf, 1, k, b);
+            if (b) fclose(b);
+            fclose(was);
+        }
+        if (rename(tmp, path)) { unlink(tmp); snprintf(err, sizeof err, "could not write it: %s", strerror(errno)); goto bad; }
+    }
+    screen_line("dr");                                  /* the screen's dashboard: read again */
+    pthread_mutex_lock(&core_lock); hatimers_reload(); pthread_mutex_unlock(&core_lock);
+    fprintf(stderr, "web: the dashboard changed (%zu bytes)\n", r->blen);
+    snprintf(o, sizeof o, "{\"saved\":%zu}", r->blen); respond_sjson(fd, r, 200, o); return;
+bad:
+    jesc(ej, sizeof ej, err); snprintf(o, sizeof o, "{\"error\":\"%s\"}", ej);
+    respond_sjson(fd, r, 400, o);
 }
 
 /* /api/screen  POST "home <package>" | "home" (the face) | "home @music" (the music page) | "home @dash" (the dashboard) | "home -" (none chosen: Kiosk
@@ -4271,6 +4346,7 @@ static void handle(int fd)
     else if (!strcmp(r.path, "/api/mass")) mass_api(fd, &r);
     else if (!strcmp(r.path, "/api/otogakure")) oto_api(fd, &r);
     else if (!strcmp(r.path, "/api/screen")) screen_api(fd, &r);
+    else if (!strcmp(r.path, "/api/dash")) dash_api(fd, &r);
     else if (!strncmp(r.path, "/api/timer-sound", 16)) timer_sound_api(fd, &r);
     else if (!strncmp(r.path, "/api/sound/", 11)) sound_api(fd, &r);
     else if (!strncmp(r.path, "/api/sound-pack", 15)) sound_pack_api(fd, &r);

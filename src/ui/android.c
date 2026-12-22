@@ -349,6 +349,8 @@ static jobject dash_typeface(JNIEnv *env, int bold)
             char *sl = strrchr(path, '/');
             if (sl) snprintf(sl + 1, sizeof path - (size_t)(sl + 1 - path), "GoogleSans.ttf");
         }
+        // next to libhmui.so first (a release in ota/<version>/), then hassmic's own folder, which an update leaves alone
+        if (access(path, R_OK)) snprintf(path, sizeof path, "%s", "/data/local/hassmic/GoogleSans.ttf");
         static const char *const w[4] = { "'wght' 400", "'wght' 500", "'wght' 600", "'wght' 700" };
         for (int i = 0; i < 4 && !access(path, R_OK); i++) {
             jstring jp = (*env)->NewStringUTF(env, path), jv = (*env)->NewStringUTF(env, w[i]);

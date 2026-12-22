@@ -66,6 +66,7 @@ static void *watch(void *arg)
     if (!f) return NULL;
     char l[600], list[4096]; size_t k = 0; list[0] = 0;
     pthread_mutex_lock(&core_lock);
+    nht = 0;                                            /* (read again: the dashboard changed) */
     while (fgets(l, sizeof l, f) && nht < NHT) {
         l[strcspn(l, "\r\n")] = 0;
         char *fl[3] = { 0 }; int n = 0; char *s = l;
@@ -84,6 +85,12 @@ static void *watch(void *arg)
     pthread_mutex_unlock(&core_lock);
     if (nht) fprintf(stderr, "timers: following %d of Home Assistant's timers for Next timer\n", nht);
     return NULL;
+}
+
+/* core_lock held: the file changed (web.c /api/dash) */
+void hatimers_reload(void)
+{
+    pthread_t t; if (!pthread_create(&t, NULL, watch, NULL)) pthread_detach(t);
 }
 
 void hatimers_init(void)

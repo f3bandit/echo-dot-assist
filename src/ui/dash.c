@@ -296,10 +296,27 @@ void dash_storm_live(int on) { D.storm_live = on; }
 /* its settings, for the platform's renderer: 0 none */
 int dash_storm_settings(struct storm_settings *out) { if (!D.has_storm) return 0; *out = D.storm; return 1; }
 
-/* "hs <entity>\t<attribute>\t<value>" */
+/* "dr": dash.conf changed (web.c /api/dash, the page's editor): read again, on the page it was on.  The values come
+ * back at once: hassmic sends again what it has of the ones it watched already, and watches the new ones */
+static void reload(struct scene *s)
+{
+    char cur[24] = "";
+    if (D.loaded && D.cur >= 0 && D.cur < D.nv) snprintf(cur, sizeof cur, "%s", D.v[D.cur].path);
+    int live = D.storm_live, saving = D.saving; unsigned rnd = D.rnd; long long moved = D.clk_moved; float cx = D.clk_x, cy = D.clk_y;
+    for (int i = 0; i < DV; i++) free(D.pic[i].px);
+    memset(&D, 0, sizeof D);
+    D.storm_live = live; D.saving = saving; D.rnd = rnd; D.clk_moved = moved; D.clk_x = cx; D.clk_y = cy;
+    load();
+    for (int i = 0; i < D.nv && cur[0]; i++) if (eq(D.v[i].path, cur)) snprintf(D.start, sizeof D.start, "%s", cur);
+    D.sc.axis = 0;
+    if (D.loaded) ask(s);
+    s->full = 1;
+}
+
+/* "hs <entity>\t<attribute>\t<value>"; "dr" */
 int dash_msg(struct scene *s, const char *cmd, const char *a)
 {
-    (void)s;
+    if (eq(cmd, "dr")) { reload(s); return 1; }
     if (!eq(cmd, "hs")) return 0;
     char ent[96], attr[48], val[320]; const char *t1 = strchr(a, '\t'), *t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
     if (!t2) return 1;

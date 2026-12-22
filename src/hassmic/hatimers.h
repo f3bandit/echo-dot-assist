@@ -7,7 +7,8 @@
 #define HATIMERS_H
 #include <stddef.h>
 
-void hatimers_init(void);                        /* the helpers from dash.conf, watched (from a thread of its own) */
+void hatimers_init(void);
+void hatimers_reload(void);                      /* core_lock held: dash.conf changed, read again */                        /* the helpers from dash.conf, watched (from a thread of its own) */
 /* a watched value came (proto_esphome.c haw_value): 1 if the one that ends first may have changed */
 int  hatimers_value(const char *entity, const char *attr, const char *value);
 /* as core_timer_next, among the helpers: 1 and the active one that ends first (its dashboard label, its length in

@@ -1121,6 +1121,28 @@ footer { color: var(--faint); font-size: 12.5px; padding-top: 8px; border-top: 1
          box-shadow: 0 6px 24px rgba(0,0,0,.2); z-index: 10; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } html { scroll-behavior: auto; } }
+
+/* the dashboard editor (dashboard.js) */
+.dash-pad { padding: 4px 18px 12px; }
+.dash-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 14px; }
+.dash-f { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dash-f .help { margin: 0; font-size: 12.5px; }
+.dash-l { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.dash-f input[type=text], .dash-f select { width: 100%; box-sizing: border-box; }
+.dash-items { padding: 0 18px 8px; }
+.dash-item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; background: var(--surface-2); }
+.dash-item-main { display: grid; grid-template-columns: minmax(150px, 1.2fr) minmax(220px, 1.6fr) repeat(3, auto); gap: 8px 10px; align-items: end; }
+.dash-f input.dash-small { width: 96px; }
+.dash-item-btns { display: flex; gap: 4px; }
+.dash-item-gauge { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px 10px; margin-top: 8px; }
+.dash-item-gauge .dash-f input.dash-small { width: 100%; }
+.dash-size { display: flex; gap: 8px; align-items: center; }
+.dash-size input { flex: 1; }
+.dash-num { font-variant-numeric: tabular-nums; min-width: 3ch; }
+.dash-text { width: 100%; box-sizing: border-box; font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 12;
+  color: var(--fg); background: var(--surface); border: 1px solid var(--line-2); border-radius: 9px; padding: 10px; }
+.dash-err { border-color: color-mix(in srgb, var(--bad, #db4437) 50%, var(--line)); }
+@container (max-width: 640px) { .dash-item-main { grid-template-columns: 1fr 1fr; } }
 </style>
 </head>
 <body>
@@ -1182,5 +1204,6 @@ footer { color: var(--faint); font-size: 12.5px; padding-top: 8px; border-top: 1
 <script src="/ring.js"></script>
 <script src="/plugins.js"></script>
 <script src="/radio.js"></script>
+<script src="/dashboard.js"></script>
 </body>
 </html>

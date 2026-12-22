@@ -85,10 +85,45 @@ timer, music.
   ringing timer's **Stop**, and a call's **Answer**, **Decline** or **End**, show as a banner along the bottom of the
   page. The pull-down menu's **Face** button is hidden.
 
+## Changing it: the Dashboard page
+
+The Echo Show's settings page (its **Visit** link in Home Assistant's ESPHome integration, or the **Echos** panel in
+Home Assistant's sidebar, below) has a **Dashboard** page, under This Echo. It edits the pages and what is on them as
+Home Assistant's dashboard editor does:
+
+- **Pages**: every page as a chip, in the order they are swiped. Pick one to change it; **Add page**, **Move left**,
+  **Move right** and **Remove page** under them. The screen takes 12 pages.
+- **A page**: its title, its icon (a [Material Design Icons](https://pictogrammers.com/library/mdi/) name) and what it
+  shows: **Switches**, **Tiles**, a **Camera** or a **Music player**.
+- **Switches and tiles**: the card's title, its columns (1 to 4) and the tiles' size (0.75 to 1.6), then one row each:
+  the name on the screen, the entity, how it shows (a tile, a **gauge** with its min, max and the green, yellow and red
+  "from" values, or a **thermostat**) and its decimals. **↑** and **↓** move a row, **✕** removes it; 24 on a page.
+- **A camera**: the camera entity. **A music player**: the player, and a button (label, icon, address) that opens a
+  page full screen, as **Open Otogakure** does.
+
+**Save** checks the file on the Echo, keeps the one it had as `dash.conf.bak`, and the screen shows the new one at once,
+on the page it was on: no restart. **Discard changes** goes back to what the Echo has. **Edit as text** shows the whole
+file below, for the lines the page has no fields for (`skin`, `storm`, `saver`, `word`, …), which it otherwise keeps as
+they are.
+
+Each Echo Show has a dashboard of its own. **Copy to…** sends this one to another Echo Show on the network (as the
+Compare & copy page does; its old one is kept there as `dash.conf.bak`).
+
+The entity fields offer the entities the file already names; opened from Home Assistant's **Echos** panel they offer
+all of Home Assistant's.
+
+### The Echos panel in Home Assistant
+
+[Rinnegan](https://github.com/f3bandit/rinnegan)'s `custom_components/rinnegan` adds an **Echos** panel to Home
+Assistant's sidebar: every modded Echo as a tab, its settings page inside Home Assistant (an Echo Show on its
+Dashboard page). Copy the folder to Home Assistant's `custom_components`, restart, then Settings → Devices & services →
+Add integration → **Rinnegan**. Opened over HTTPS, Home Assistant cannot show the Echos' plain HTTP pages inside it:
+the panel offers each in a tab of its own then.
+
 ## The file: dash.conf
 
-The dashboard is read from `/data/local/hassmic/dash.conf` when the screen starts. Change it, then restart the Echo
-(or hassmic) to see the change. Each line is one thing, its fields separated by **tabs**; `#` starts a comment.
+The dashboard is read from `/data/local/hassmic/dash.conf` when the screen starts, and again whenever the Dashboard
+page saves it. Changed by hand (over adb), restart the Echo (or hassmic) to see it. Each line is one thing, its fields separated by **tabs**; `#` starts a comment.
 
 | Line | Fields | What it does |
 |---|---|---|

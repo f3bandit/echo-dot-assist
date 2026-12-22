@@ -139,6 +139,7 @@ const ICONS = {
   dot: '<circle cx="12" cy="12" r="2.5"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   home: '<path d="M3 11.5L12 4l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-6h4v6"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10M15 10v10"/>',
   unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
@@ -206,6 +207,7 @@ const PAGES = [
   { id: 'sound', title: 'Sound', icon: 'speaker', nav: 'This Echo', groups: ['Sound'], intro: 'How the Echo\'s speaker sounds. The equalizer is Amazon\'s own, applied to everything the Echo plays: replies, timers, music, Bluetooth.' },
   { id: 'lights', title: 'Lights', icon: 'sun', nav: 'This Echo', groups: ['Lights'], intro: 'The light ring. It shows listening, thinking, speaking, errors and mute whatever you set here.' },
   { id: 'screen', title: 'Screen', icon: 'screen', nav: 'This Echo', when: () => !!state.screen, intro: 'The Echo Show\'s screen: what it shows when nothing else does, and the band of light along its bottom. Pull down from the top edge of the screen for the drawer: home, the face, music, Do not disturb, screen off and the volume.' },
+  { id: 'dashboard', title: 'Dashboard', icon: 'grid', nav: 'This Echo', when: () => !!state.screen, intro: 'The pages of the screen\'s dashboard, and what is on each: switches, tiles, gauges, a camera or a music player, as Home Assistant\'s dashboards. Save and the screen shows it at once. Each Echo Show has its own; Copy to sends this one to another.' },
   { id: 'media', title: 'Music & Bluetooth', icon: 'music', nav: 'This Echo', groups: ['Music', 'Bluetooth'], intro: 'Music Assistant plays on the Echo as a Sendspin player, phones play on it over Bluetooth, and it can play on a Bluetooth speaker itself.' },
   { id: 'features', title: 'Features', icon: 'sparkle', nav: 'This Echo', groups: ['Features'], intro: 'Optional extras. While a feature is on, its entities are in Home Assistant; switched off, they are removed there. Home Assistant reconnects for a moment when you switch one.' },
   { id: 'radio', title: 'Thread & Zigbee', icon: 'net', nav: 'This Echo', groups: ['Radio'], intro: 'The Echo\'s Thread and Zigbee radio, for Home Assistant: a Thread border router or router of its own, or the radio itself for Zigbee2MQTT or a border router elsewhere. Amazon\'s own Thread border router and Zigbee hub are stopped.' },
@@ -1434,6 +1436,7 @@ function settingCards(list, id) {
 
 // What only some pages have, beside their settings cards
 const PAGE_BUILD = {
+  dashboard: (el) => buildDash(el),       // dashboard.js
   overview: (el) => buildOverview(el),
   voice: (el, list) => { el.append(flow(settingCards(list.filter((s) => !soundSwitch(s.name) || s.name === 'wake_sound'), 'voice'))); el.append(h('div', { class: 'ringd' }, soundsCard(), packsCard())); },   // laid out as lights' ring designs
   wake: (el, list) => {
@@ -1514,7 +1517,7 @@ function build() {
 
 // Asking the other Echos is six requests each, a whole design library among them: with 15 of them not for nothing, only
 // while a page shows them, and once more on arriving there.  This Echo's own values too: nothing else reads them
-const othersShown = () => ['overview', 'echos', 'compare', 'models', 'plugins'].includes(curPage);   // plugins: "Copy plugins" (plugins.js)
+const othersShown = () => ['overview', 'echos', 'compare', 'models', 'plugins', 'dashboard'].includes(curPage);   // plugins: "Copy plugins" (plugins.js); dashboard: its Copy to (dashboard.js)
 let lastRound = 0;
 
 const pageBuilt = (id) => [...document.querySelectorAll('.page')].some((el) => el.dataset.page === id);   // pages keeps them all: settings of other models go by it

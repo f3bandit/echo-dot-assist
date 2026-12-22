@@ -8,6 +8,10 @@ What changed for people using the Echo, newest first. Details and measurements a
   tiles, gauges, a thermostat, cameras and a player, drawn by the Echo itself as Home Assistant draws its cards, from
   `dash.conf` (or a Kiosk Satellite dashboard, with `tools/dashimport.py`). Long names scroll; Data Storm can run
   behind the pages and as the screen saver. Choose it under **Screen › Home app › The dashboard**.
+- **Edit the dashboard on its settings page** ([The dashboard](docs/wiki/Dashboard.md#changing-it-the-dashboard-page)): a
+  Dashboard page for an Echo Show's pages, cards and tiles, as Home Assistant's dashboard editor; saved, the screen shows
+  it at once, no restart. **Copy to…** sends it to another Echo Show. Rinnegan's **Echos** panel opens every Echo's page
+  inside Home Assistant, with Home Assistant's entities in the pickers.
 - **Face for requests** (**Screen › Face for requests**, also a switch in Home Assistant). Off, the dashboard or the
   music page stays in front during a request: the light band shows listening and thinking, and the reply as a level
   meter moving with the voice; a ringing timer's **Stop** and a call's buttons show as a banner. The menu's **Face**

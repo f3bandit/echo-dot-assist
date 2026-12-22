@@ -89,6 +89,7 @@ async def main():
     env = dict(os.environ, HASSMIC_STATE=state, HASSMIC_SETTINGS=os.path.join(state, "settings"), HASSMIC_SCREEN=runner, HMUI_DASH=dash,
                FAKE_UI_LOG=log, FAKE_UI_FIFO=fifo, HASSMIC_MDNS_FILE=os.path.join(state, "none"),
                HASSMIC_CAP=f"{ROOT}/testdata/alexa_espeak.raw", HASSMIC_PLAY=os.path.join(state, "play.raw"))
+    env.pop("HASSMIC_TRUST_LAN", None)                         # (Trusted network as out of the box: the page's editor, 5c)
     errlog = []
     p = subprocess.Popen([f"{ROOT}/build/hassmic-host-screen", "-P", "esphome", "-p", str(PORT), "-L", "-W", str(WEB), "-z", "0", "-o", "0", "-a", "0"],
                          env=env, stderr=subprocess.PIPE, text=True, errors="replace")
@@ -194,6 +195,30 @@ async def main():
         ha.send("timer.dinner_timer", "", "paused")
         await until(lambda: st(nn).state == "none")
         check(st(nn).state == "none" and st(nl).state == 0 and st(nt).missing_state, "paused, as a voice timer paused: none running")
+
+        # 5c. the page's dashboard editor (web.c /api/dash): read, refused when wrong, written whole, read again at once
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from webclient import Browser
+        b = Browser(WEB)
+        check(b.login("dash editor") == "approved", "a browser on the Echo's network is let in (Trusted network)")
+        st_, _, got = b.call("GET", "/api/dash")
+        check(st_ == 200 and got == open(dash, "rb").read(), "GET /api/dash: dash.conf as it is")
+        was = open(dash, "rb").read()
+        st_, _, err = b.call("POST", "/api/dash", b"view\tx\tX\tfan\nbogus\tline\n")
+        check(st_ == 400 and b"line 2" in err and open(dash, "rb").read() == was, f"a line dash.conf has not: refused, the file as it was ({err!r})")
+        st_, _, err = b.call("POST", "/api/dash", b"".join(b"view\tv%d\tV\tfan\n" % i for i in range(13)))
+        check(st_ == 400 and b"12 pages" in err, "more than 12 pages: refused")
+        new = was + b"item\tWasher\ttimer.washer_timer\n"
+        n0 = ui().count("\ndr\n")
+        st_, _, ok = b.call("POST", "/api/dash", new)
+        check(st_ == 200 and open(dash, "rb").read() == new and open(dash + ".bak", "rb").read() == was,
+              "a good one: written, the old one kept as dash.conf.bak")
+        await until(lambda: ui().count("\ndr\n") > n0)
+        check(ui().count("\ndr\n") > n0, "the screen is told to read its dashboard again (dr)")
+        await until(lambda: ("timer.washer_timer", "finishes_at") in ha.subs)
+        check(("timer.washer_timer", "finishes_at") in ha.subs, "a timer added on the page is followed for Next timer at once")
+        st_, _, _ = b.call("POST", "/api/dash", was)
+        check(st_ == 200 and open(dash, "rb").read() == was, "and back as it was")
 
         # 6. the link again: everything subscribed anew
         await ha.cli.disconnect(); await asyncio.sleep(0.5)
