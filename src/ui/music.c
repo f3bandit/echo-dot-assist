@@ -36,11 +36,14 @@ static const struct { const char *label; int icon; } tabs[T_COUNT] = {
 #define PARTY_ASK_MS    60000           /* hassmic asked for the party's address again this often while the pages show */
 #define PARTY_ASK_ON_MS 10000           /* and while the Party tab does (guest access switched off: the code goes soon) */
 #define PARTY_BURN_MS   600000          /* the plugin's anti burn-in, as its own dashboard: code and words change sides */
-static const struct { const char *label, *what; char kind; } cats[] = {
+static const struct mcat cats_ma[] = {
     { "Artists", "artists", 'r' }, { "Albums", "albums", 'a' }, { "Playlists", "playlists", 'p' }, { "Tracks", "tracks", 't' },
     { "Radio", "radios", 'o' }, { "Podcasts", "podcasts", 'c' }, { "Audiobooks", "audiobooks", 'b' },
 };
-#define NCATS ((int)(sizeof cats / sizeof cats[0]))
+#define NCATS_MA ((int)(sizeof cats_ma / sizeof cats_ma[0]))
+/* the library's chips: the music source's own ("msrc"), else Music Assistant's */
+static const struct mcat *cats(const struct scene *s) { return s->m.ncat ? s->m.cat_v : cats_ma; }
+static int ncats(const struct scene *s) { return s->m.ncat ? s->m.ncat : NCATS_MA; }
 
 /* ids inside ID_MUSIC .. ID_DRAWER */
 #define I_RAIL  (ID_MUSIC)                      /* + 10 a tab */
@@ -74,9 +77,16 @@ static const char *kind_plural(char k)
 }
 static int opens(char k) { return k == 'a' || k == 'r' || k == 'p' || k == 'c'; }       /* a tap shows what is in it */
 static int grid_kind(char k) { return k == 'a' || k == 'r' || k == 'p' || k == 'c' || k == 'b'; }
-static int up(const struct scene *s) { return s->m.ma == 2; }
-static int ntabs(const struct scene *s) { return up(s) && s->m.party ? T_COUNT : T_PARTY; }
-int music_party_shown(const struct scene *s) { return s->m.tab == T_PARTY && ntabs(s) == T_COUNT; }
+/* The music source (hassmic's musicsrc.h, told as "msrc"): Music Assistant's lists are there while its API is up; a
+ * source of another kind says itself which tabs it fills (src_tabs) and is up while it is the player */
+static int up(const struct scene *s) { return s->m.src_other ? 1 : s->m.ma == 2; }
+static int avail(const struct scene *s, int t)
+{
+    if (t == T_PARTY) return !s->m.src_other && up(s) && s->m.party;
+    return t == T_NOW || (s->m.src_tabs >> t & 1);
+}
+int music_party_shown(const struct scene *s) { return s->m.tab == T_PARTY && avail(s, T_PARTY); }
+static const char *src_name(const struct scene *s) { return s->m.src_label[0] ? s->m.src_label : "Music Assistant"; }
 
 /* ---------------------------------------------------------------- lists */
 
@@ -145,9 +155,10 @@ static void cat_open(struct scene *s, int c)
     struct music *m = &s->m;
     for (int i = 0; i < m->depth; i++) list_free(s, m->stack[i]);
     m->depth = 0; m->cat = c;
-    struct mlist *l = list_new(cats[c].what, NULL);
+    if (c >= ncats(s)) c = 0;
+    struct mlist *l = list_new(cats(s)[c].what, NULL);
     if (!l) return;
-    l->kind = cats[c].kind; snprintf(l->title, sizeof l->title, "%s", cats[c].label);
+    l->kind = cats(s)[c].kind; snprintf(l->title, sizeof l->title, "%s", cats(s)[c].label);
     m->stack[m->depth++] = l;
     list_load(s, l, 0);
 }
@@ -179,7 +190,7 @@ static void item_open(struct scene *s, const struct mitem *from)
 static void tab_open(struct scene *s, int t)
 {
     struct music *m = &s->m;
-    if (t >= ntabs(s)) t = T_NOW;                               /* (Party gone meanwhile) */
+    if (t < 0 || t >= T_COUNT || !avail(s, t)) t = T_NOW;      /* (Party gone meanwhile; a tab this source has not) */
     m->tab = t; m->sheet = 0;
     if (t == T_PARTY) m->party_ask_at = 0;                      /* (asked again as it opens: the code may have changed) */
     if (t == T_QUEUE && up(s)) { scroll_to(&m->queue.sc, 0); m->q_goto = 1; list_load(s, &m->queue, 0); }
@@ -233,12 +244,14 @@ static void header(struct scene *s, const char *title, const char *sub, int back
 
 static void rail(struct scene *s)
 {
-    int n = ntabs(s);
-    float rw = U(RAIL), h = s->h, th = (h - U(76)) / n;
+    int n = 0, shown[T_COUNT];
+    for (int t = 0; t < T_COUNT; t++) if (avail(s, t)) shown[n++] = t;
+    float rw = U(RAIL), h = s->h, th = (h - U(76)) / (n > 4 ? n : 4);   /* (a source with few tabs: they keep their size) */
     fill(s, I_RAIL, (struct rect){ 0, 0, (int)rw, s->h }, 0x0B0D10);
-    round_button(s, I_RAIL + 1, rw / 2, U(38), U(24), IC_FACE, BG, DIM, A_M_HOME, 0);
-    for (int i = 0; i < n; i++) {
-        float y = U(76) + i * th, cy = y + th / 2 - U(9);
+    round_button(s, I_RAIL + 1, rw / 2, U(38), U(24), s->face_off && home_page(s) ? IC_HOME : IC_FACE, BG, DIM, A_M_HOME, 0);
+    for (int k = 0; k < n; k++) {
+        int i = shown[k];
+        float y = U(76) + k * th, cy = y + th / 2 - U(9);
         int on = s->m.tab == i, p = pressed(s, A_M_TAB, i);
         if (on || p) rrect(s, I_RAIL + 10 + 10 * i, rw / 2 - U(28), cy - U(16), rw / 2 + U(28), cy + U(16), U(16), on ? 0x123D4F : SURF2, 255);
         icon(s, I_RAIL + 11 + 10 * i, tabs[i].icon, rw / 2, cy, U(12), on ? ACCENT : DIM, on ? 0x123D4F : p ? SURF2 : 0x0B0D10);
@@ -311,19 +324,22 @@ static void now_playing(struct scene *s, long long *due)
     int playing = s->music && (s->title[0] || s->mstate);
     /* where it plays: the group, a tap away from the speakers */
     char where[160];
-    snprintf(where, sizeof where, "%s", m->q_known && m->q_name[0] ? m->q_name : s->name[0] ? s->name : "This Echo");
+    snprintf(where, sizeof where, "%s", m->src_other && m->src_label[0] ? m->src_label : m->q_known && m->q_name[0] ? m->q_name : s->name[0] ? s->name : "This Echo");
     icon(s, I_NOW + 5, IC_SPEAKER, rx + U(9), y + U(9), U(9), DIM, tint);
     text(s, I_NOW + 9, where, U(16), 0, rw - U(26), rx + U(26), y, 0, DIM, 255);
-    if (up(s)) hit(s, rx, y - U(8), rx + rw, y + U(26), A_M_TAB, T_SPEAKERS);
+    if (up(s) && avail(s, T_SPEAKERS)) hit(s, rx, y - U(8), rx + rw, y + U(26), A_M_TAB, T_SPEAKERS);
     y += U(40);
     if (!playing) {
         text(s, I_NOW + 10, "Nothing playing", U(30), 1, rw, rx, y, 0, FG, 255);
-        text(s, I_NOW + 11, up(s) ? "Pick something from the library, or ask for it." : "Ask for music, or start it in Music Assistant.",
+        char hint[160];
+        if (up(s)) snprintf(hint, sizeof hint, "Pick something from the library, or ask for it.");
+        else snprintf(hint, sizeof hint, "Ask for music, or start it in %s.", src_name(s));
+        text(s, I_NOW + 11, hint,
              U(18), 0, rw, rx, y + U(44), 0, DIM, 255);
         if (up(s)) button(s, I_NOW + 12, rx, y + U(90), rx + U(170), y + U(138), "Library", IC_LIBRARY, ACCENT, 0x0B0C0F, A_M_TAB, T_LIBRARY);
         return;
     }
-    text(s, I_NOW + 10, s->title[0] ? s->title : "Music Assistant", U(30), 1, rw, rx, y, 0, FG, 255);
+    text(s, I_NOW + 10, s->title[0] ? s->title : src_name(s), U(30), 1, rw, rx, y, 0, FG, 255);
     text(s, I_NOW + 11, s->artist, U(21), 0, rw, rx, y + U(42), 0, 0xC8CDD3, 255);
     text(s, I_NOW + 12, s->album, U(17), 0, rw, rx, y + U(72), 0, DIM, 255);
     /* where in the track */
@@ -513,11 +529,11 @@ static void library_view(struct scene *s)
         struct rect cr = { (int)U(RAIL), 0, s->w, (int)U(HDR) }, saved;
         clip_push(s, cr, &saved);
         float x = U(RAIL) + U(24) - m->cats.pos, total = 0;
-        for (int i = 0; i < NCATS; i++) {
-            float tw = (float)text_width(s, cats[i].label, U(18), 1, U(200)) + U(36);
+        for (int i = 0; i < ncats(s); i++) {
+            float tw = (float)text_width(s, cats(s)[i].label, U(18), 1, U(200)) + U(36);
             int on = m->cat == i, p = pressed(s, A_M_CAT, i);
             rrect(s, I_HEAD + 30 + 4 * i, x, U(16), x + tw, U(56), U(20), on ? FG : p ? 0x3A3F47 : SURF2, 255);
-            text(s, I_HEAD + 31 + 4 * i, cats[i].label, U(18), 1, U(200), x + tw / 2, U(25), 1, on ? 0x0B0C0F : FG, 255);
+            text(s, I_HEAD + 31 + 4 * i, cats(s)[i].label, U(18), 1, U(200), x + tw / 2, U(25), 1, on ? 0x0B0C0F : FG, 255);
             hit(s, x, U(10), x + tw, U(62), A_M_CAT, i);
             x += tw + U(10); total += tw + U(10);
         }
@@ -866,7 +882,10 @@ int music_act(struct scene *s, int a, int arg, int ev)
     }
     if (ev != EV_TAP) return 0;
     switch (a) {
-    case A_M_HOME: go_home(s, V_FACE); ask_own(s); music_page_hold(s); break;
+    case A_M_HOME:                                              /* the face; with Face for requests off, the home page */
+        if (s->face_off && home_page(s) && page_view(s) != V_MUSIC) { go_home(s, page_view(s)); ask_own(s); music_page_hold(s); }
+        else { go_home(s, V_FACE); ask_own(s); music_page_hold(s); }
+        break;
     case A_M_TAB:
         if (arg == T_LIBRARY && m->tab == T_LIBRARY && m->depth && (m->depth > 1 || m->stack[0]->arg[0])) lib_top(s);   /* again: its top */
         else tab_open(s, arg);
@@ -942,7 +961,29 @@ static void field(char *out, size_t n, const char **p)          /* up to the nex
 void music_msg(struct scene *s, const char *cmd, const char *a)
 {
     struct music *m = &s->m;
-    if (eq(cmd, "ma")) {
+    if (eq(cmd, "msrc")) {                                      /* "<up>\t<tabs>\t<label>\t<cats>" (musicsrc.h) */
+        char upw[8], tabsw[120], cw[400];
+        field(upw, sizeof upw, &a); field(tabsw, sizeof tabsw, &a); field(m->src_label, sizeof m->src_label, &a); field(cw, sizeof cw, &a);
+        int other = atoi(upw) >= 0, was = m->src_other;
+        static const char *const tn[T_COUNT] = { "now", "queue", "library", "search", "speakers", "party" };
+        m->src_tabs = 0;
+        for (char *w = strtok(tabsw, " "); w; w = strtok(NULL, " ")) for (int t = 0; t < T_COUNT; t++) if (eq(w, tn[t])) m->src_tabs |= 1u << t;
+        m->ncat = 0;
+        for (char *c = strtok(cw, ","); c && m->ncat < 8; c = strtok(NULL, ",")) {   /* "<what>:<label>:<kind>" */
+            char *l = strchr(c, ':'); if (!l) continue; *l++ = 0;
+            char *k = strchr(l, ':'); if (k) *k++ = 0;
+            struct mcat *mc = &m->cat_v[m->ncat++];
+            snprintf(mc->what, sizeof mc->what, "%s", c); snprintf(mc->label, sizeof mc->label, "%s", l); mc->kind = k && *k ? *k : 't';
+        }
+        m->src_other = other;
+        if (!other) m->src_label[0] = 0;
+        if (other != was || other) {                            /* another source: its lists, anew */
+            for (int i = 0; i < m->depth; i++) list_free(s, m->stack[i]);
+            m->depth = 0; m->cat = other ? 0 : 1; list_reset(&m->queue);
+            if (!avail(s, m->tab)) m->tab = T_NOW;
+            if (s->view == V_MUSIC) tab_open(s, m->tab);
+        }
+    } else if (eq(cmd, "ma")) {
         char st[16] = ""; int n = 0;
         sscanf(a, "%15s %n", st, &n);
         int was = m->ma;
@@ -1052,6 +1093,7 @@ void music_init(struct scene *s)
 {
     struct music *m = &s->m;
     m->tab = T_NOW; m->cat = 1;
+    for (int t = T_NOW; t <= T_SPEAKERS; t++) m->src_tabs |= 1u << t;   /* (Music Assistant's, until hassmic says) */
     snprintf(m->queue.what, sizeof m->queue.what, "queue"); list_reset(&m->queue); m->queue.kind = 'q';
     snprintf(m->search.what, sizeof m->search.what, "search"); list_reset(&m->search);
 }

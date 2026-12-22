@@ -96,6 +96,9 @@
 
 #define UI_HOME_PKG "org.hassmic.home"
 #define HOME_MUSIC  "@music"                  /* the page's home choice "the music page": no package has an @ */
+/* the dashboard's fonts (dash.c, text()'s "bold": 0x10 + a weight step): Google Sans, its line UI_FONT_LINE times its size */
+#define UI_FONT_LINE 1.45f
+#define HOME_DASH   "@dash"                   /* the page's home choice "the dashboard" (dash.c) */
 
 struct ui_text { uint8_t *m; int w, h, stride; };               /* a coverage mask, malloc'd */
 struct ui_image { uint32_t *px; int w, h; unsigned ver; };      /* opaque, the buffer's byte order, malloc'd */
@@ -115,6 +118,12 @@ struct ui_platform {
     int  (*sleep)(void *ctx);                                      /* the screen off; 1: asked of the system, 0: could not */
     /* the width text would have, uncut (as text draws it; NULL: text's own width stands in, by drawing it) */
     int  (*measure)(void *ctx, const char *s, int px, int bold);
+    /* a picture over HTTP (the dashboard's: Home Assistant's camera and media art, url plain http:// with its own
+     * token), cut to w x h's shape (its sides equally, from its bottom) and scaled to it: scene_fetched follows for that slot.  One a slot
+     * at a time; asked again while it is on its way, the newest url is the next.  NULL: none on this platform */
+    void (*fetch)(void *ctx, int slot, const char *url, int w, int h);
+    /* a web page full screen (the dashboard's links, as Kiosk's url tap_action): Rinnegan's web app with that url */
+    void (*open_url)(void *ctx, const char *url);
 };
 
 enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP };
@@ -126,6 +135,7 @@ void scene_resize(struct scene *s, int w, int h, int band);
 void scene_msg(struct scene *s, const char *line, long long now);
 void scene_art(struct scene *s, uint32_t *px, int w, int h);    /* takes the pixels (malloc'd, opaque); NULL: none */
 void scene_image(struct scene *s, const char *key, int px, uint32_t *pixels, int w, int h);   /* takes them; NULL: failed */
+void scene_fetched(struct scene *s, int slot, uint32_t *pixels, int w, int h);           /* takes them; NULL: failed */
 void scene_backdrop(struct scene *s, uint32_t *px, int w, int h);   /* takes them: the app under the drawer */
 void scene_apps(struct scene *s, struct ui_app *apps, int n);   /* takes the list (malloc'd, icons too) */
 void scene_top(struct scene *s, const char *pkg, long long now);  /* the activity in front ("" unknown) */
@@ -137,6 +147,13 @@ void scene_launch_failed(struct scene *s, const char *pkg, long long now);   /* 
  * handle, which the drawer has at its bottom */
 int  scene_drawer(const struct scene *s);
 int  scene_visible(const struct scene *s);
+/* the dashboard in front (dash.c): its Data Storm wanted under the layer, in the layer's rectangle *r (its window) */
+int  scene_storm(const struct scene *s, struct rect *r);
+int  dash_storm_rect(const struct scene *s, struct rect *r);    /* its window, whatever is in front: 0 none */
+int  dash_storm_layer(const struct scene *s, struct rect *r);   /* its layer: all of ours (the screen saver's) */
+void scene_storm_live(struct scene *s, int on);                 /* the platform's storm layer up (see-through there) */
+struct storm_settings;
+int  dash_storm_settings(struct storm_settings *out);           /* its settings (dash.conf "storm"): 0 none */
 /* The next frame: the rectangle to redraw (empty: nothing changed), and in *next_ms when to ask again (-1: only
  * after an event).  Then scene_draw into a buffer whose clip is that rectangle, or a larger one if the buffer did
  * not keep the last frame. */

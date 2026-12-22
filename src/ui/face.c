@@ -39,6 +39,10 @@ static int pat_on(struct scene *s, int p)
     return 1;
 }
 
+/* setting screen_face off: with the dashboard or the music page as home and in front, a request, a call or a timer
+ * leave it there (the band at the bottom shows them, ring_band.c); what needs a button gets the banner (face_banner) */
+int face_stays_off(struct scene *s) { return s->face_off && home_page(s) && s->view == page_view(s) && !s->oobe; }
+
 /* a pattern on (ago ms ago: a new UI told what is on) or off; what asks for the satellite's attention now brings the
  * face back from the music, and closes the drawer that was pulled over our own screen */
 void face_pattern(struct scene *s, int p, int on, long long ago)
@@ -46,7 +50,7 @@ void face_pattern(struct scene *s, int p, int on, long long ago)
     if (on) { s->pat[p].at = s->now - ago; s->pat[p].on = 1; if (p == P_LISTEN) s->level = 0; if (ago < 1000) scene_active(s, "the pattern %s", pats[p].name); }
     else s->pat[p].on = 0;
     if (on && ago < 1000 && (p == P_LISTEN || p == P_CALL_IN || p == P_TIMER)) {
-        if (s->view == V_MUSIC) s->view = V_FACE;
+        if (s->view != V_FACE && !face_stays_off(s)) s->view = V_FACE;
         if (drawer_open(s) && !s->dr.from_app) {
             int go = s->dr.go; drawer_close(s, 0); s->dr.go = go;   /* (a Home tapped: still) */
             if (s->edge == 1) s->edge = 0;                      /* a finger pulling it: no pull again with that finger */
@@ -262,6 +266,25 @@ static void caption(struct scene *s, int m, int *used)
     case M_IDENTIFY: text(s, ID_FACE + 10, s->name, px, 1, 0.8f * w, w / 2, y - U(15), 1, c, 255); break;
     default: *used = 0;
     }
+}
+
+/* The face off (face_stays_off): what would have had a button or something to read on the face (a ringing timer's
+ * Stop, a call's Answer and Decline or End, a login, a plugin, pairing, identify) as a banner along the bottom over the
+ * page, the face's own caption on a dark panel.  Listening, thinking and the reply: nothing here, the band has them.
+ * 1: it moves (none of it does: 0), and the screen kept awake while it shows (the dashboard's saver gives way) */
+int face_banner(struct scene *s)
+{
+    if (!s->face_off || s->view == V_FACE || !home_page(s) || s->view != page_view(s)) return 0;
+    int m = face_mode(s), used = 0;
+    switch (m) {
+    case M_TIMER: case M_CALL_IN: case M_CALL_OUT: case M_CALL: case M_LOGIN: case M_PLUGIN: case M_PAIRING: case M_IDENTIFY: break;
+    default: return 0;
+    }
+    float w = s->w, h = s->h, y = 0.8f * h;
+    scene_active(s, "the face's mode %d (a banner)", m);
+    rrect(s, ID_FACE + 90, 0.04f * w, y - U(62), 0.96f * w, y + U(52), U(28), 0x202124, 235);
+    caption(s, m, &used);
+    return 0;
 }
 
 /* the face's bottom line: the track playing, with its own play/pause; a tap anywhere else on it opens the music */

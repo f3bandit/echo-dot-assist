@@ -7,8 +7,11 @@
  *       and Roboto-Bold.ttf, or any two TTFs named so); 960 470 10 by default (the Echo Show 5)
  */
 #include "../src/ui/scene.h"
+void settings_open(struct scene *s);                            /* (ui.h's: settings.c) */
+int  settings_act(struct scene *s, int a, int arg, int ev);
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_MULTIPLE_MASTERS_H
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -18,7 +21,7 @@
 
 static int W = 960, H = 470, BAND = 10;
 static uint32_t *fb;
-static FT_Library ft; static FT_Face face[2];
+static FT_Library ft; static FT_Face face[2], gsans;   /* gsans: the dashboard's (dash.c F_*), when given */
 static long long now = 1000000;
 static struct scene *sc;
 static const char *out;
@@ -42,11 +45,23 @@ static int measure(FT_Face f, const unsigned *cp, int n)
     return w;
 }
 
+/* the dashboard's fonts (dash.c: bold 0x10 + weight step): Google Sans at its own size, Kiosk Satellite's line of 1.4
+ * times it, the leading shared above and below (Flutter's); 0: not one of them */
+static FT_Face dash_face(int bold, int px)
+{
+    if (!(bold & 0x10) || !gsans) return NULL;
+    int w = (bold & 0xF) == 5 ? 500 : (bold & 0xF) == 6 ? 600 : (bold & 0xF) == 7 ? 700 : 400;
+    FT_Fixed c = (FT_Fixed)w << 16; FT_Set_Var_Design_Coordinates(gsans, 1, &c);
+    FT_Set_Pixel_Sizes(gsans, 0, (FT_UInt)px);
+    return gsans;
+}
+
 static int t_text(void *ctx, const char *s, int px, int bold, int maxw, struct ui_text *o)
 {
     (void)ctx;
-    FT_Face f = face[bold ? 1 : 0];
-    FT_Set_Pixel_Sizes(f, 0, (FT_UInt)(px * 0.8f));
+    FT_Face f = dash_face(bold, (int)lroundf(px / UI_FONT_LINE)); int lh = px;
+    if (f) px = (int)lroundf(px / UI_FONT_LINE);                       /* (dash.c asks for the line's height: the size is UI_FONT_LINE less) */
+    else { f = face[bold ? 1 : 0]; FT_Set_Pixel_Sizes(f, 0, (FT_UInt)(px * 0.8f)); }
     unsigned cp[512]; int n = 0;
     for (const char *p = s; *p && n < 500; ) cp[n++] = utf8(&p);
     int w = measure(f, cp, n);
@@ -56,9 +71,9 @@ static int t_text(void *ctx, const char *s, int px, int bold, int maxw, struct u
         w = measure(f, cp, n);
     }
     if (w <= 1) return -1;
-    o->w = w + 2; o->h = px; o->stride = o->w; o->m = calloc((size_t)o->w * o->h, 1);
+    o->w = w + 2; o->h = lh; o->stride = o->w; o->m = calloc((size_t)o->w * o->h, 1);
     float asc = f->size->metrics.ascender / 64.0f, desc = -f->size->metrics.descender / 64.0f;
-    int base = (int)lroundf((px - (asc + desc)) / 2 + asc), x = 0;
+    int base = (int)lroundf((lh - (asc + desc)) / 2 + asc), x = 0;
     for (int i = 0; i < n; i++) {
         if (FT_Load_Char(f, cp[i], FT_LOAD_RENDER)) continue;
         FT_GlyphSlot g = f->glyph;
@@ -130,6 +145,7 @@ static void answer(const char *l)
     else if (!strcmp(what, "albums") || !strcmp(what, "artist_albums")) for (int i = 0; i < k; i++) line("I %d a\tlibrary://album/%d\t%s\t%s · %d\tal%d\t0\t", req, i, albums[i], artists[i], 1994 + i, i);
     else if (!strcmp(what, "playlists")) for (int i = 0; i < 8; i++) line("I %d p\tlibrary://playlist/%d\t%s\t%d tracks\tpl%d\t0\t", req, i, (const char *[]){ "Morning", "Focus", "Dinner", "Running", "Discover Weekly", "Liked songs", "Rainy day", "Party" }[i], 20 + i * 7, i);
     else if (!strcmp(what, "radios")) for (int i = 0; i < 6; i++) line("I %d o\tradiobrowser://radio/%d\t%s\t%s\tra%d\t0\t", req, i, (const char *[]){ "BBC Radio 6 Music", "FIP", "KEXP", "Radio Paradise", "SomaFM Groove Salad", "NTS 1" }[i], "Radio", i);
+    else if (!strcmp(what, "favorites")) for (int i = 0; i < 6; i++) line("I %d o\t%s\t%s\tSonos\t\t0\t", req, (const char *[]){ "BBC Radio 6 Music", "Chill Mix", "Discover Weekly", "KEXP", "Morning Coffee", "Workout" }[i], (const char *[]){ "BBC Radio 6 Music", "Chill Mix", "Discover Weekly", "KEXP", "Morning Coffee", "Workout" }[i]);
     else if (!strcmp(what, "queue")) for (int i = 0; i < 12; i++) line("I %d q\tqi%d\t%s\t%s\tal%d\t%d\t%s", req, i, songs[i], artists[i], i, 180 + i * 17, i == 3 ? "c" : "");
     else if (!strcmp(what, "search")) {
         for (int i = 0; i < 3; i++) line("I %d r\tlibrary://artist/%d\t%s\tArtist\tar%d\t0\t", req, i, artists[i], i);
@@ -167,8 +183,8 @@ static void t_apps(void *ctx)
 static int t_measure(void *ctx, const char *s, int px, int bold)  /* as android.c's p_measure: the paint's width, uncut */
 {
     (void)ctx;
-    FT_Face f = face[bold ? 1 : 0];
-    FT_Set_Pixel_Sizes(f, 0, (FT_UInt)(px * 0.8f));
+    FT_Face f = dash_face(bold, (int)lroundf(px / UI_FONT_LINE));
+    if (!f) { f = face[bold ? 1 : 0]; FT_Set_Pixel_Sizes(f, 0, (FT_UInt)(px * 0.8f)); }
     unsigned cp[1024]; int n = 0;
     for (const char *p = s; *p && n < 1024; ) cp[n++] = utf8(&p);
     return measure(f, cp, n) + 1;
@@ -214,13 +230,31 @@ static void crc_put(FILE *f, const char *type, const unsigned char *d, unsigned 
     fwrite(cb, 1, 4, f);
 }
 
+/* UISHOT_STORM=<w x h PPM> (tools/stormshot): Data Storm's layer under ours, as SurfaceFlinger puts them together
+ * (ours premultiplied over it): what the dashboard's window and the screen saver show */
+static unsigned char *storm_px;
+static void storm_load(void)
+{
+    const char *p = getenv("UISHOT_STORM"); FILE *f = p ? fopen(p, "rb") : NULL; int w, h, mx;
+    if (!f) return;
+    if (fscanf(f, "P6 %d %d %d", &w, &h, &mx) == 3 && w == W && h == H && fgetc(f) != EOF) {
+        storm_px = malloc((size_t)w * h * 3);
+        if (storm_px && fread(storm_px, 3, (size_t)w * h, f) != (size_t)w * h) { free(storm_px); storm_px = NULL; }
+    }
+    fclose(f);
+}
+
 static void png(const char *name)
 {
     char path[512]; snprintf(path, sizeof path, "%s/%s.png", out, name);
     size_t raw_n = (size_t)(W * 3 + 1) * H; unsigned char *raw = malloc(raw_n);
     for (int y = 0; y < H; y++) {
         raw[(size_t)y * (W * 3 + 1)] = 0;
-        for (int x = 0; x < W; x++) { uint32_t p = fb[y * W + x]; unsigned char *o = raw + (size_t)y * (W * 3 + 1) + 1 + x * 3; o[0] = p & 255; o[1] = p >> 8 & 255; o[2] = p >> 16 & 255; }
+        for (int x = 0; x < W; x++) {
+            uint32_t p = fb[y * W + x]; unsigned char *o = raw + (size_t)y * (W * 3 + 1) + 1 + x * 3; o[0] = p & 255; o[1] = p >> 8 & 255; o[2] = p >> 16 & 255;
+            if (storm_px) { unsigned ia = 255 - (p >> 24); const unsigned char *u = storm_px + ((size_t)y * W + x) * 3;
+                            for (int c = 0; c < 3; c++) { unsigned v = o[c] + u[c] * ia / 255; o[c] = (unsigned char)(v > 255 ? 255 : v); } }
+        }
     }
     uLongf zn = compressBound(raw_n); unsigned char *z = malloc(zn); compress2(z, &zn, raw, raw_n, 6);
     FILE *f = fopen(path, "wb"); if (!f) { perror(path); exit(1); }
@@ -278,6 +312,104 @@ static void ma_data(void)
     line("pq playing\t1\tall\t3\t12\tEcho Show 5 kitchen + 1");
 }
 
+static void swipe_left(void)
+{
+    scene_touch(sc, TOUCH_DOWN, W * 3 / 4, H / 2, now);
+    for (int x = W * 3 / 4; x >= W / 4; x -= 40) { now += 16; scene_touch(sc, TOUCH_MOVE, x, H / 2 + 3, now); frame(); }
+    now += 16; scene_touch(sc, TOUCH_UP, W / 4, H / 2 + 3, now); run(900);
+}
+
+static void swipe_right(void)
+{
+    scene_touch(sc, TOUCH_DOWN, W / 4, H / 2, now);
+    for (int x = W / 4; x <= W * 3 / 4; x += 40) { now += 16; scene_touch(sc, TOUCH_MOVE, x, H / 2 + 3, now); frame(); }
+    now += 16; scene_touch(sc, TOUCH_UP, W * 3 / 4, H / 2 + 3, now); run(900);
+}
+
+/* the dashboard (dash.c) with Home Assistant's values as hassmic would relay them (a file of "hs" lines, made from Home
+ * Assistant's states by tools/dashimport.py), each page swiped to as a finger does: <out>/dash_<n>.png */
+static int dash_shots(const char *values)
+{
+    line("home @dash");
+    storm_load();
+    if (storm_px) scene_storm_live(sc, 1);
+    FILE *f = fopen(values, "r"); char l[600];
+    while (f && fgets(l, sizeof l, f)) { l[strcspn(l, "\r\n")] = 0; if (l[0]) line("%s", l); }
+    if (f) fclose(f);
+    run(600); png("dash_0");
+    if (getenv("UISHOT_DASH_WRAP")) {                           /* "pages wrap": right from the first, the last; left on, the first */
+        swipe_right(); png("dash_wrap_last"); swipe_left(); png("dash_wrap_first"); swipe_left(); png("dash_wrap_second");
+        return 0;
+    }
+    if (getenv("UISHOT_DASH_SCROLL")) {                         /* "names scroll": a long name still, sliding, at its end */
+        for (int i = 0; i < 6; i++) { run(700); char n[24]; snprintf(n, sizeof n, "dash_scroll_%d", i); png(n); }
+        return 0;
+    }
+    if (getenv("UISHOT_DASH_SAVER")) {                          /* nothing touched for the screen saver's time: it, */
+        run(61000); png("dash_saver"); run(21000); png("dash_saver_moved");   /* and 20 s on, the clock elsewhere */
+        tap(W / 2, H / 2); run(300); png("dash_saver_woken");     /* a touch: the page again */
+        return 0;
+    }
+    if (getenv("UISHOT_SETTINGS")) {                            /* the Echo's Settings screen (settings.c), hassmic's lines from a file */
+        FILE *sf = fopen(getenv("UISHOT_SETTINGS"), "r"); char sl[1700];
+        settings_open(sc);
+        while (sf && fgets(sl, sizeof sl, sf)) { sl[strcspn(sl, "\r\n")] = 0; if (sl[0]) line("%s", sl); }
+        if (sf) fclose(sf);
+        run(400); png("settings_voice");
+        settings_act(sc, 300 + 3, 1, 0); run(300); png("settings_help");
+        settings_act(sc, 300 + 8, 0, 0); settings_act(sc, 300 + 5, 2, 0); run(300); png("settings_choice");
+        settings_act(sc, 300 + 8, 0, 0); run(100);
+        for (int p = 1; p < 9; p++) { tap((int)(W * 0.1f), (int)((92 + p * 54 + 23) * W / 960.0f)); run(300); char n[24]; snprintf(n, sizeof n, "settings_p%d", p); png(n); }
+        return 0;
+    }
+    if (getenv("UISHOT_MUSIC_HA")) {                            /* a Home Assistant player as the music player (musicsrc.h) */
+        line("msrc 1\tnow library\tSonos\tfavorites:Favorites:o");
+        run(200); music_show(sc, -1); run(600); png("music_ha_idle");
+        music_data(); line("mc 35 0 play,pause,next,previous,volume,mute,seek,shuffle,unshuffle,repeat_off,repeat_one,repeat_all all 0");
+        music_show(sc, 0); run(600); png("music_ha_now");
+        music_show(sc, 2); run(900); png("music_ha_library");
+        return 0;
+    }
+    if (getenv("UISHOT_MUSIC_OTO")) {                           /* Otogakure as the music player (musicsrc_oto.c) */
+        line("msrc 1\tnow queue library search\tOtogakure \xc2\xb7 Living Room\talbums:Albums:a,artists:Artists:r,playlists:Playlists:p");
+        music_data(); line("mc 35 0 play,pause,stop,next,previous,seek,volume,mute,shuffle,unshuffle,repeat_off,repeat_one,repeat_all all 0");
+        run(200); music_show(sc, 0); run(600); png("music_oto_now");
+        music_show(sc, 2); run(900); png("music_oto_library");
+        return 0;
+    }
+    if (getenv("UISHOT_DASH_FACE")) {                           /* setting screen_face: off, a request and a ringing timer
+                                                                   leave the page; on, the face as before */
+        int off = !strcmp(getenv("UISHOT_DASH_FACE"), "off");
+        line("fa %d", off ? 0 : 1);
+        line("p+ active-start 0"); run(400); png(off ? "dash_faceoff_listen" : "dash_faceon_listen");
+        line("p- active-start"); line("p+ active-talking 0"); run(400); png(off ? "dash_faceoff_talk" : "dash_faceon_talk");
+        line("p- active-talking"); run(16000); png(off ? "dash_faceoff_after" : "dash_faceon_after");
+        line("timers Coffee"); line("p+ ready-timer 0"); run(400); png(off ? "dash_faceoff_timer" : "dash_faceon_timer");
+        line("timers "); line("p- ready-timer"); run(16000); png(off ? "dash_faceoff_timer_done" : "dash_faceon_timer_done");
+        return 0;
+    }
+    if (getenv("UISHOT_DASH_TAPS")) {                           /* taps: what goes to hassmic (UISHOT_LOG shows it) */
+        float u = W / 960.0f;                                   /* (the layer's units, as dash.c's U) */
+        #define TILE_AT(col, row) tap((int)((24 + 107.5f + (col) * 229) * u), (int)((67.5f + 33 + (row) * 90) * u))
+        TILE_AT(1, 0); run(300);                                /* Kitchen: toggled */
+        swipe_left(); TILE_AT(0, 0); run(300); png("dash_timer_sheet");   /* Coffee, idle: its time asked for */
+        tap((int)(((W / u - 420) / 2 + 20 + 3 * 95 + 40) * u), (int)(((H / u - 250) / 2 + 155) * u)); run(200);   /* + 5 min */
+        png("dash_timer_sheet_plus");
+        tap((int)(((W / u) / 2 + 100) * u), (int)(((H / u - 250) / 2 + 250 - 36) * u)); run(300);   /* Start */
+        swipe_left(); swipe_left(); TILE_AT(0, 0); run(300); png("dash_confirm");   /* Eye of Sauron: asked first */
+        tap((int)(((W / u) / 2 + 100) * u), (int)(((H / u - 170) / 2 + 170 - 36) * u)); run(300);   /* OK */
+        TILE_AT(2, 0); run(300); png("dash_info");              /* Eye Waste: what it says */
+        return 0;
+    }
+    for (int p = 1; p < 12; p++) {                              /* a swipe to the left: the next page */
+        scene_touch(sc, TOUCH_DOWN, W * 3 / 4, H / 2, now);
+        for (int x = W * 3 / 4; x >= W / 4; x -= 40) { now += 16; scene_touch(sc, TOUCH_MOVE, x, H / 2 + 3, now); frame(); }
+        now += 16; scene_touch(sc, TOUCH_UP, W / 4, H / 2 + 3, now); run(900);
+        char n[16]; snprintf(n, sizeof n, "dash_%d", p); png(n);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     out = argc > 1 ? argv[1] : "build/uishot";
@@ -286,6 +418,15 @@ int main(int argc, char **argv)
     char p0[512], p1[512]; snprintf(p0, sizeof p0, "%s/Roboto-Regular.ttf", fd); snprintf(p1, sizeof p1, "%s/Roboto-Bold.ttf", fd);
     if (FT_Init_FreeType(&ft) || FT_New_Face(ft, p0, 0, &face[0]) || FT_New_Face(ft, p1, 0, &face[1])) {
         fprintf(stderr, "uishot: no fonts in %s (Roboto-Regular.ttf, Roboto-Bold.ttf)\n", fd); return 1;
+    }
+    if (getenv("UISHOT_GSANS") && FT_New_Face(ft, getenv("UISHOT_GSANS"), 0, &gsans)) gsans = NULL;
+    if (getenv("UISHOT_DASH")) {
+        setenv("TZ", "EST5EDT,M3.2.0,M11.1.0", 1);
+        fb = calloc((size_t)W * H, 4);
+        sc = scene_new(W, H, BAND, &plat, NULL, now);
+        scene_top(sc, UI_HOME_PKG, now);
+        line("name Echo Show 8 2nd gen 1a2b3c"); line("web http://192.168.1.50:28931"); line("ev 40");
+        return dash_shots(getenv("UISHOT_DASH"));
     }
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
     fb = calloc((size_t)W * H, 4);

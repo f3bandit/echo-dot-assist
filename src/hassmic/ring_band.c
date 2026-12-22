@@ -144,6 +144,8 @@ static void runner(struct rgb *led, long long t, int lap, struct rgb c, float ta
 
 static atomic_int level_db = -1000;      /* the talker, dBFS x 10, from the pipeline's audio (ring_level) */
 static float loud;                       /* smoothed 0..1; the band thread's */
+static atomic_int reply_db = -1000;      /* the reply as it plays (ring_reply_level), for the meter with the face off */
+static float rloud;                      /* smoothed 0..1; the band thread's */
 
 enum pid { P_RESET, P_VOLUME, P_ASSIST, P_LISTEN, P_THINK, P_TALK, P_END, P_CALL_OUT, P_CALL_IN, P_CALL, P_CALL_END, P_ERROR,
            P_MUTE, P_UNMUTE, P_DND, P_IDENTIFY, P_LOGIN, P_PLUGIN, P_PAIRING, P_TIMER, P_TIMER_SHORT, P_SETUP, P_COUNT };
@@ -261,6 +263,19 @@ static float seg_px(float s, long long t, int step)
     float c = (float)(t % (step * LEDS)) / step + 1;                    /* the middle one of the three */
     float d = fmodf(s - c + LEDS + LEDS / 2.0f, LEDS) - LEDS / 2.0f;
     return smooth01(2 - fabsf(d));
+}
+
+/* The reply talking with the screen's face off (screen_face 0): the band as a level meter of the voice, from the
+ * middle out to both ends as far as it is loud, cyan to white at the top, over the dim blue the patterns rest on */
+static void talk_meter_px(struct rgb *row, int w, float lv)
+{
+    float reach = 0.04f + 0.96f * lv;                                   /* half the band's length, the middle out */
+    for (int x = 0; x < w; x++) {
+        float d = fabsf((x + 0.5f) / w - 0.5f) * 2;                     /* 0 at the middle, 1 at the ends */
+        float on = smooth01((reach - d) / 0.06f + 0.5f);
+        struct rgb c = mix(hex(CYAN), hex(WHITE), clamp01(d * lv * 1.2f));
+        row[x] = mix(scale(hex(BLUE), 0.35f), c, on);
+    }
 }
 
 /* 1 if p is drawn here (row[w] filled), else 0: the slots' draw() does it */
@@ -839,8 +854,12 @@ static void *band_thread(void *arg)
         float target = clamp01((lv / 10.f + 50) / 30);
         /* 0.35 a frame rising, 0.08 falling at 30 frames a second (as tuned), in time whatever the frame rate */
         loud += (target - loud) * (1 - powf(target > loud ? 1 - 0.35f : 1 - 0.08f, dms / 33.3f));
-        int native = 0;
-        if (!designed) {
+        int rv = atomic_load(&reply_db);            /* the reply: -45 dBFS nothing, -10 the whole band */
+        float rtarget = p == P_TALK ? clamp01((rv / 10.f + 45) / 35) : 0;
+        rloud += (rtarget - rloud) * (1 - powf(rtarget > rloud ? 1 - 0.5f : 1 - 0.18f, dms / 33.3f));
+        int native = 0, meter = p == P_TALK && !designed && w <= MAX_W && screen_face(-1) == 0;
+        if (meter) { talk_meter_px(row, w, rloud); native = 1; }
+        else if (!designed) {
             if (p < P_COUNT) { native = w <= MAX_W && render_px(p, row, w, now - at, arg_, loud); if (!native) draw(p, led, now - at, arg_, loud); }
             else if (!blink && l.timer_pm > 0 && w <= MAX_W) { timer_px(row, w, l.timer_pm); native = 1; moving = 0; }
             else if (l.on || blink) { light_draw(&l, blink, led, now); moving = blink || l.effect != E_NONE; }  /* a still
@@ -985,6 +1004,7 @@ void ring_set(const char *pattern)
     if (!(act[i].on && stepped(i))) act[i].at = now_ms();        /* a volume step moves the fill, not a new start */
     act[i].on = 1; act[i].arg = arg; act[i].ms = shows_ms(i); wake_req = 1;
     if (i == P_LISTEN) atomic_store(&level_db, -1000);              /* the last command's loudness is not this one's */
+    if (i == P_TALK) atomic_store(&reply_db, -1000);                /* nor the last reply's */
     changes++;
     pthread_cond_signal(&cv);
     pthread_mutex_unlock(&lock);
@@ -1055,6 +1075,7 @@ void ring_light_set(const struct ring_light *l, unsigned flash_ms)
 }
 
 void ring_level(int dbfs10) { atomic_store(&level_db, dbfs10); }
+void ring_reply_level(int dbfs10) { atomic_store(&reply_db, dbfs10); }
 
 int ring_band_rows(int set)
 {

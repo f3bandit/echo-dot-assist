@@ -34,7 +34,8 @@ part they need, as the table says).
 | **Adaptive brightness**, **Screen brightness**, **Adaptive brightness adjustment** | Echo Show only: the screen's backlight. See [Echo Show](Echo-Show.md#brightness). |
 | **Timer ringing**, **Ringing timers** | On while a finished timer rings; the names of the ringing timers (a diagnostic entity). See [Timers](Timers.md). |
 | **Stop ringing** | A button: ends a ringing timer and nothing else. |
-| **Next timer**, **Next timer name**, **Next timer length** | The running timer that ends first: when it ends (a timestamp), its name, and the length it was set for (in seconds). Unknown while no timer runs. |
+| **Next timer**, **Next timer name**, **Next timer length** | The running timer that ends first: when it ends (a timestamp), its name, and the length it was set for (in seconds). While no timer runs: Next timer is unknown (a timestamp has no "none"), the name is `none`, the length 0. |
+| **Face for requests** | Echo Show only, a configuration switch: on, a request, a call or a ringing timer brings the face over the dashboard or the music page; off, the page stays and the light band shows them. See [Echo Show](Echo-Show.md#the-face). |
 | **Button** | An event for each press and each 1-second hold of the action button and the volume buttons. See [Buttons](Buttons.md). |
 | **Light ring** | A light: colour, brightness, effects. The Echo's own lights (listening, mute, timers) always go first. See [Light ring](Light-ring.md). |
 | **Light ring fill**, **Light ring rotation**, the action `light_ring_leds` | A share of the ring lit (a timer's progress, a battery), where it starts, and each LED its own colour. On the Echos with a ring, once the Echo has its LED-by-LED animations installed, or with Light ring live on. See [Light ring](Light-ring.md#a-share-of-the-ring-fill). |

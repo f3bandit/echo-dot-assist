@@ -2,6 +2,29 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## Unreleased — The Echo Show's own dashboard, its settings on the screen, any music player
+
+- **The Echo Show's own Home Assistant dashboard** ([The dashboard](docs/wiki/Dashboard.md)). Pages of switches,
+  tiles, gauges, a thermostat, cameras and a player, drawn by the Echo itself as Home Assistant draws its cards, from
+  `dash.conf` (or a Kiosk Satellite dashboard, with `tools/dashimport.py`). Long names scroll; Data Storm can run
+  behind the pages and as the screen saver. Choose it under **Screen › Home app › The dashboard**.
+- **Face for requests** (**Screen › Face for requests**, also a switch in Home Assistant). Off, the dashboard or the
+  music page stays in front during a request: the light band shows listening and thinking, and the reply as a level
+  meter moving with the voice; a ringing timer's **Stop** and a call's buttons show as a banner. The menu's **Face**
+  button is hidden then. On by default.
+- **The settings on the Echo's own screen**: the pull-down menu has a **Settings** button, with the same pages,
+  settings, words and help as the settings page.
+- **Screen saver** (**Screen › When idle › Screen saver**): None, Clock (what Clock when idle was) or Data Storm.
+- **Music player** (**Screen › Music player**): the music page and the menu's **Music** button can show Music
+  Assistant, any Home Assistant media player your dashboard names (its favourites as the library), or
+  [Otogakure](docs/wiki/Echo-Show-music.md#otogakure), your NAS's music on a Sonos room, with its queue, albums,
+  artists, playlists and search (**Music & Bluetooth › Otogakure › Connect…**). Developers can add a player:
+  [music-sources.md](docs/music-sources.md).
+- **Trusted network** (**System › Trusted network**, off by default): browsers on the Echo's own network open the
+  settings page without the button, so Home Assistant's **Visit** link goes straight to it.
+- **Help floats**: a setting's ⓘ on the settings page shows its explanation over the page (hover, or tap to keep it).
+- **Next timer name** and **Next timer length** read `none` and 0 while no timer runs, instead of Unknown.
+
 ## 2026-12-13 — Clips of false wakes
 
 - **Keep what the wake word engine heard** (issue #356). For training a wake word model of your own against its false

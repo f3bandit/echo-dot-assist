@@ -25,6 +25,9 @@
  */
 #include "logread.h"
 #include "mass.h"
+#include "musicsrc.h"
+static void ui_line(const char *l);
+static void ui_bin(const char *l, const void *d, size_t n);
 #include "http.h"
 #include "https.h"
 #include "json.h"
@@ -104,13 +107,17 @@ static void ui(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void ui(const char *fmt, ...)
 {
     char b[4096]; va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    screen_line(b);
+    ui_line(b);
 }
 
 static void wipe(void *p, size_t n) { volatile char *c = p; while (n--) *c++ = 0; }   /* the token, not left on the stack */
 
 /* free text on one line of the UI's: no tabs, no line ends */
 static void clean(char *s) { for (; *s; s++) if (*s == '\t' || *s == '\n' || *s == '\r') *s = ' '; }
+/* the screen hears Music Assistant only while it is the music player (musicsrc.h); made the player again, it is told
+ * everything anew (mass_replay) */
+static void ui_line(const char *l) { if (musicsrc_is_ma()) screen_line(l); }
+static void ui_bin(const char *l, const void *d, size_t n) { if (musicsrc_is_ma()) screen_bin(l, d, n); }
 
 static void state_path(char *out, size_t n)
 {
@@ -147,7 +154,7 @@ static void set_state(int st, const char *fmt, ...)       /* lk held */
     va_list ap; va_start(ap, fmt); vsnprintf(text_, sizeof text_, fmt, ap); va_end(ap);
     clean(text_); state = st;
     snprintf(last_ma, sizeof last_ma, "ma %s %s", names[st], text_);
-    screen_line(last_ma);
+    ui_line(last_ma);
 }
 
 /* ---------------------------------------------------------------- commands */
@@ -480,7 +487,7 @@ static void players_tell(int all)          /* lk held */
         line[1199] = 0;
         for (char *c = line + 3; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
         unsigned long long hl = fnv(line, NULL);
-        if (all || hl != e->line) { e->line = hl; screen_line(line); e->told = 1; }
+        if (all || hl != e->line) { e->line = hl; ui_line(line); e->told = 1; }
     }
 }
 
@@ -489,7 +496,7 @@ static void player_gone(const char *id)    /* lk held */
     for (int i = 0; i < npl; i++) if (!strcmp(pl[i].id, id)) {
         if (pl[i].told) ui("pl- %s", id);
         if (!strcmp(id, self)) {                               /* this Echo gone from Music Assistant: no queue of its own */
-            self[0] = queue[0] = 0; snprintf(last_pq, sizeof last_pq, "pq-"); screen_line(last_pq);
+            self[0] = queue[0] = 0; snprintf(last_pq, sizeof last_pq, "pq-"); ui_line(last_pq);
         }
         memmove(&pl[i], &pl[i + 1], (size_t)(npl - i - 1) * sizeof pl[0]); npl--;
         return;
@@ -522,7 +529,7 @@ static void party_tell(const char *line)                    /* lk held: the UI t
 {
     if (!strcmp(line, last_party)) return;
     snprintf(last_party, sizeof last_party, "%s", line);
-    screen_line(line);
+    ui_line(line);
 }
 
 static void party_ask(int now_too)                          /* now_too: whatever the last answer was (providers changed) */
@@ -578,7 +585,7 @@ static void queue_put(struct json *j, int q)               /* lk held */
     char id[96] = "", st[16] = "", rp[8] = "", name[96] = "";
     if (json_type(j, q) != J_OBJ) {                         /* none: its leader plays from a source, or it is new */
         if (queue[0]) LOGT(LOG_LIGHTS, "mass: this Echo's queue: none\n");
-        queue[0] = 0; snprintf(last_pq, sizeof last_pq, "pq-"); screen_line(last_pq); return;
+        queue[0] = 0; snprintf(last_pq, sizeof last_pq, "pq-"); ui_line(last_pq); return;
     }
     json_str(j, json_get(j, q, "queue_id"), id, sizeof id);
     json_str(j, json_get(j, q, "state"), st, sizeof st);
@@ -589,7 +596,7 @@ static void queue_put(struct json *j, int q)               /* lk held */
     char line[sizeof last_pq];
     snprintf(line, sizeof line, "pq %s\t%d\t%s\t%lld\t%lld\t%s", st, json_bool(j, json_get(j, q, "shuffle_enabled"), 0), rp[0] ? rp : "off",
              json_int(j, json_get(j, q, "current_index"), -1), json_int(j, json_get(j, q, "items"), 0), name);
-    if (strcmp(line, last_pq)) { snprintf(last_pq, sizeof last_pq, "%s", line); screen_line(line); }
+    if (strcmp(line, last_pq)) { snprintf(last_pq, sizeof last_pq, "%s", line); ui_line(line); }
 }
 
 /* ---------------------------------------------------------------- answers and events */
@@ -689,7 +696,7 @@ static void on_result(int id, struct json *j, int r, const char *err, int code) 
         JSON_EACH(j, r, it) player_put(j, it);
         for (int i = 0; i < npl; i++) if (pl[i].shown == -1) { player_gone(pl[i].id); i--; }
         players_tell(1);
-        screen_line("pl.");
+        ui_line("pl.");
         if (!self[0]) fprintf(stderr, "mass: %d players, none of them this Echo (%s) yet\n", npl, sendspin_client_id());
         pthread_mutex_unlock(&lk);
         ask_queue();
@@ -754,7 +761,7 @@ static void on_event(struct json *j, int root)
         pthread_mutex_lock(&lk); if (queue[0] && !strcmp(obj, queue)) queue_put(j, d); pthread_mutex_unlock(&lk);
     } else if (!strcmp(ev, "queue_items_updated")) {
         pthread_mutex_lock(&lk); int mine = queue[0] && !strcmp(obj, queue); pthread_mutex_unlock(&lk);
-        if (mine) screen_line("qc");
+        if (mine) ui_line("qc");
     } else if (!strcmp(ev, "providers_updated")) party_ask(1);   /* (the Party plugin loaded, or gone) */
 }
 
@@ -1016,7 +1023,7 @@ static void *image_thread(void *arg)
         }
         wipe(tok, sizeof tok);
         char head[64]; snprintf(head, sizeof head, "img %s %zu %d", key, img ? n : 0, size);   /* the size: which of the UI's wants */
-        screen_bin(head, img, img ? n : 0);
+        ui_bin(head, img, img ? n : 0);
         free(img);
     }
     return NULL;
@@ -1191,8 +1198,8 @@ void mass_replay(void)
 {
     pthread_mutex_lock(&lk);
     for (int k = 0; k < NPEND; k++) if (pend[k].kind == K_LIST) pend[k].id = 0;   /* the last UI's lists: not this one's */
-    if (last_ma[0]) screen_line(last_ma);
-    if (up) { players_tell(1); screen_line("pl."); if (last_pq[0]) screen_line(last_pq); if (last_party[0]) screen_line(last_party); }
+    if (last_ma[0]) ui_line(last_ma);
+    if (up) { players_tell(1); ui_line("pl."); if (last_pq[0]) ui_line(last_pq); if (last_party[0]) ui_line(last_party); }
     pthread_mutex_unlock(&lk);
 }
 

@@ -18,6 +18,8 @@ struct web_hooks {
 int  web_start(int port, const struct web_hooks *h);     /* 0 = listening */
 /* The action button: 1 if a login was waiting and is approved now (the press is used up), 0 otherwise.  Any lock. */
 int  web_approve(void);
+/* setting web_trust_lan, "Trusted network": browsers on this Echo's own network let in without the button; set < 0 reads */
+int  web_trust_lan(int set);
 /* The action button held for a second, down since DOWN_MS (monotonic ms): 1 if a copied plugin's note waited for
  * that, armed before the button went down, and is dismissed now (the hold is used up: not Home Assistant's "Button"
  * event), 0 otherwise.  A press never serves that wait.  Any lock. */

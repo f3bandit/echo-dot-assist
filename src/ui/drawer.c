@@ -132,10 +132,12 @@ void drawer_draw(struct scene *s)
     float qy = top + U(26), qx = U(66), step = U(106);
     int k = 0;
     quick(s, ID_DRAWER + 10, qx + step * k++, qy, IC_HOME, hl, 0, A_DR_HOME);
-    if (hpkg[0] || home_music(s)) quick(s, ID_DRAWER + 20, qx + step * k++, qy, IC_FACE, "Face", 0, A_DR_FACE);
+    if ((hpkg[0] || home_page(s)) && !s->face_off) quick(s, ID_DRAWER + 20, qx + step * k++, qy, IC_FACE, "Face", 0, A_DR_FACE);   /* (Face for
+                                                                   requests off: no Face here either) */
     quick(s, ID_DRAWER + 30, qx + step * k++, qy, IC_NOTE, "Music", 0, A_DR_MUSIC);
     quick(s, ID_DRAWER + 40, qx + step * k++, qy, IC_MOON, "Do not disturb", s->dnd, A_DR_DND);
     quick(s, ID_DRAWER + 50, qx + step * k++, qy, IC_POWER, "Screen off", 0, A_DR_SLEEP);
+    quick(s, ID_DRAWER + 300, qx + step * k++, qy, IC_GEAR, "Settings", 0, A_DR_SETTINGS);   /* the Echo's own (settings.c) */
     float cx0 = qx + step * (k - 0.5f) + U(14), cx1 = w - U(28);
     if (s->music && (s->title[0] || s->mstate)) {
         float ch = U(96);
@@ -190,6 +192,7 @@ int drawer_act(struct scene *s, int a, int arg, int ev)
     case A_DR_FACE: drawer_close(s, 0); go_home(s, V_FACE); ask_own(s); music_page_hold(s); break;
     case A_DR_MUSIC: case A_DR_NOW: drawer_close(s, 0); music_show(s, a == A_DR_NOW ? 0 : -1); break;
     case A_DR_DND: s->dnd = !s->dnd; send(s, "dnd %d", s->dnd); break;
+    case A_DR_SETTINGS: drawer_close(s, 0); settings_open(s); break;
     case A_DR_SLEEP:                    /* "slept" only where the system took it (no PowerManager yet: the screen stays
                                            on, and a mark nothing would end kept motion from waking it later) */
         drawer_close(s, 1);

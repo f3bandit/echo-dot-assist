@@ -35,6 +35,8 @@
 #define _GNU_SOURCE                     /* pipe2 on glibc */
 #endif
 #include "screen.h"
+#include "hatimers.h"
+#include "ha_link.h"
 #include "arb.h"
 #include "board.h"
 #include "core.h"
@@ -68,6 +70,7 @@
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
+#include "musicsrc.h"
 
 #define NPAT     40
 #define ART_MAX  (4 << 20)
@@ -213,7 +216,7 @@ void screen_tz(const char *posix_tz)
     pthread_mutex_unlock(&lock);
 }
 
-void screen_music_meta(const char *t, const char *a, const char *al)
+void screen_music_feed_meta(const char *t, const char *a, const char *al)
 {
     pthread_mutex_lock(&lock);
     clean(title, sizeof title, t); clean(artist, sizeof artist, a); clean(album, sizeof album, al);
@@ -221,7 +224,7 @@ void screen_music_meta(const char *t, const char *a, const char *al)
     pthread_mutex_unlock(&lock);
 }
 
-void screen_music_progress(int state, long long pos_ms, long long dur_ms, int speed)
+void screen_music_feed_progress(int state, long long pos_ms, long long dur_ms, int speed)
 {
     pthread_mutex_lock(&lock);
     mstate = state; mpos = pos_ms < 0 ? 0 : pos_ms; mpos_at = mono_ms(); mdur = dur_ms < 0 ? 0 : dur_ms; mspeed = speed;
@@ -229,7 +232,7 @@ void screen_music_progress(int state, long long pos_ms, long long dur_ms, int sp
     pthread_mutex_unlock(&lock);
 }
 
-void screen_music_controller(int volume, int muted, const char *commands, const char *repeat, int shuffle)
+void screen_music_feed_controller(int volume, int muted, const char *commands, const char *repeat, int shuffle)
 {
     pthread_mutex_lock(&lock);
     cvol = volume; cmuted = muted; clean(cmds, sizeof cmds, commands);
@@ -239,7 +242,7 @@ void screen_music_controller(int volume, int muted, const char *commands, const 
     pthread_mutex_unlock(&lock);
 }
 
-void screen_music_art(const void *image, size_t n)
+void screen_music_feed_art(const void *image, size_t n)
 {
     if (n > ART_MAX) n = 0;
     uint8_t *copy = n ? malloc(n) : NULL;
@@ -250,7 +253,7 @@ void screen_music_art(const void *image, size_t n)
     pthread_mutex_unlock(&lock);
 }
 
-void screen_music_gone(void)
+void screen_music_feed_gone(void)
 {
     pthread_mutex_lock(&lock);
     if (music || art) {                                         /* all of it: a UI started later tells the next one's */
@@ -260,6 +263,13 @@ void screen_music_gone(void)
     }
     pthread_mutex_unlock(&lock);
 }
+
+/* Sendspin's (Music Assistant playing here): on the screen only while Music Assistant is the music player (musicsrc.h) */
+void screen_music_meta(const char *t, const char *a, const char *al) { if (musicsrc_is_ma()) screen_music_feed_meta(t, a, al); }
+void screen_music_progress(int state, long long pos_ms, long long dur_ms, int speed) { if (musicsrc_is_ma()) screen_music_feed_progress(state, pos_ms, dur_ms, speed); }
+void screen_music_controller(int volume, int muted, const char *commands, const char *repeat, int shuffle) { if (musicsrc_is_ma()) screen_music_feed_controller(volume, muted, commands, repeat, shuffle); }
+void screen_music_art(const void *image, size_t n) { if (musicsrc_is_ma()) screen_music_feed_art(image, n); }
+void screen_music_gone(void) { if (musicsrc_is_ma()) screen_music_feed_gone(); }
 
 int screen_band(const void *argb, int w)
 {
@@ -306,7 +316,14 @@ static int setting(int *v, int set, int lo, int hi)
 int screen_words_on(int set) { return setting(&words_on, set, 0, 1); }
 int screen_words_hold(int set) { return setting(&words_hold, set, 0, 120); }
 int screen_timers_on(int set) { return setting(&timers_show, set, 0, 1); }
-int screen_clock(int set) { return setting(&clock_big, set, 0, 1); }
+static _Atomic int saver_kind = -1;
+int screen_clock(int set)                                       /* Clock when idle: the Screen saver's "clock" (or not) */
+{
+    int r = setting(&clock_big, set, 0, 1);
+    if (set == 1) atomic_store(&saver_kind, 1);
+    else if (set == 0 && atomic_load(&saver_kind) == 1) atomic_store(&saver_kind, 2);
+    return r;
+}
 int screen_sleep_min(int set) { return setting(&sleep_min, set, 0, 120); }
 int screen_motion_keep(int set) { return setting(&motion_keep, set, 0, 1); }
 int screen_motion_wake(int set) { return setting(&motion_wake, set, 0, 1); }
@@ -362,18 +379,44 @@ static int pkg_ok(const char *pkg)
     return strlen(pkg) < sizeof home;
 }
 
-/* the home app from the page: a package, "" the face, "@music" the music page (no package has an @), NULL none chosen
+/* the home app from the page: a package, "" the face, "@music" the music page, "@dash" the dashboard (dash.conf; no
+ * package has an @), NULL none chosen
  * (Kiosk Satellite where installed); the UI applies it at once */
 int screen_set_home(const char *pkg)
 {
-    if (pkg && !pkg_ok(pkg) && strcmp(pkg, "@music")) return -1;
+    if (pkg && !pkg_ok(pkg) && strcmp(pkg, "@music") && strcmp(pkg, "@dash")) return -1;
     pthread_mutex_lock(&lock);
     home_set = pkg != NULL; snprintf(home, sizeof home, "%s", pkg ? pkg : ""); home_gen++; kick();
     pthread_mutex_unlock(&lock);
     if (pkg) save("screen_home", pkg);
     else { char p[300]; state_path(p, sizeof p, "screen_home"); unlink(p); }
-    fprintf(stderr, "screen: home is %s (the settings page)\n", !pkg ? "not chosen" : !strcmp(pkg, "@music") ? "the music page" : pkg[0] ? pkg : "the face");
+    fprintf(stderr, "screen: home is %s (the settings page)\n", !pkg ? "not chosen" : !strcmp(pkg, "@music") ? "the music page" : !strcmp(pkg, "@dash") ? "the dashboard" : pkg[0] ? pkg : "the face");
     return 0;
+}
+
+/* setting screen_saver: 0 none, 1 the clock ("Clock when idle": clock_big), 2 Data Storm (the dashboard's, dash.conf's
+ * "saver" line); -1 never set: the clock where Clock when idle is on, else Data Storm.  Told to the UI as "sv" */
+static int saver_effective(void) { int k = atomic_load(&saver_kind); return k >= 0 ? k : clock_big ? 1 : 2; }
+int screen_saver_kind(int set)
+{
+    if (set >= 0 && set <= 2) {
+        pthread_mutex_lock(&lock);
+        atomic_store(&saver_kind, set);
+        clock_big = set == 1; wo_gen++; kick();               /* (the clock's own switch follows: "ck") */
+        pthread_mutex_unlock(&lock);
+    }
+    pthread_mutex_lock(&lock); int r = saver_effective(); pthread_mutex_unlock(&lock);
+    return r;
+}
+
+static _Atomic int face_on = 1;                                 /* setting screen_face (settings.c): told to the UI as "fa" */
+
+int screen_face(int set)
+{
+    if (set < 0) return atomic_load(&face_on);
+    set = set ? 1 : 0;
+    if (atomic_exchange(&face_on, set) != set) { pthread_mutex_lock(&lock); kick(); pthread_mutex_unlock(&lock); }
+    return set;
 }
 
 static _Atomic int music_page;                                  /* setting music_on_screen (settings.c): told to the UI as "mpage" */
@@ -414,6 +457,16 @@ void screen_line(const char *line)
     if (ui_up && (fifo_put(line, strlen(line)) || fifo_put("\n", 1))) { fifo.n = at; fprintf(stderr, "screen: the UI reads too slowly, a line dropped\n"); }
     kick();
     pthread_mutex_unlock(&lock);
+}
+
+void screen_ha_state(const char *entity, const char *attr, const char *value)
+{
+    char l[512], v[320]; size_t j = 0;
+    for (const char *c = value; *c && j < sizeof v - 1; c++) v[j++] = *c == '\n' || *c == '\t' || *c == '\r' ? ' ' : *c;   /* one line */
+    v[j] = 0;
+    snprintf(l, sizeof l, "hs %s\t%s\t%s", entity, attr, v);
+    screen_line(l);
+    musicsrc_ha_state(entity, attr, value);                    /* (a Home Assistant player as the music player) */
 }
 
 void screen_bin(const char *line, const void *data, size_t n)
@@ -524,11 +577,44 @@ static pid_t ui_start(int band, int *in, int *out)
 static struct cmdq { char l[CMDQ][1024]; int head, n; pthread_cond_t cv; } cq[2] = {   /* (lock) 0: the Echo's, 1: servers' */
     { .cv = PTHREAD_COND_INITIALIZER }, { .cv = PTHREAD_COND_INITIALIZER } };
 
+/* The Echo's own Settings screen (src/ui/settings.c): the settings page's list, one "S" line each, "S." after them all:
+ *   S <name>\t<group>\t<b|i|c>\t<value>\t<min>\t<max>\t<unit>\t<choices, comma separated>\t<label>
+ * (a choice's value as its name; the home app as a choice too: "home_app", its choices "@dash,@music,,<packages>");
+ * "ss <name>\t<value>" sets one as the page does (settings_set: saved, Home Assistant told), the list again after */
+static void settings_list(void)
+{
+    char l[1600], v[96], ch[1100];
+    pthread_mutex_lock(&core_lock);
+    int n = settings_count();
+    for (int i = 0; i < n; i++) {
+        const struct setting *s = settings_at(i);
+        const char *const *names = NULL; int k = 0, val = settings_get(s);
+        ch[0] = 0;
+        if (s->type == S_CHOICE) {
+            k = settings_choices(s, &names); size_t o = 0;
+            for (int j = 0; j < k && o < sizeof ch - 100; j++) o += (size_t)snprintf(ch + o, sizeof ch - o, "%s%s", j ? "," : "", names[j]);
+            snprintf(v, sizeof v, "%s", val >= 0 && val < k ? names[val] : "");
+        } else snprintf(v, sizeof v, "%d", val);
+        snprintf(l, sizeof l, "S %s\t%s\t%c\t%s\t%d\t%d\t%s\t%s\t%s", s->name, s->group, s->type == S_BOOL ? 'b' : s->type == S_INT ? 'i' : 'c', v,
+                 s->type == S_INT ? settings_min(s) : 0, s->type == S_INT ? settings_max(s) : 1, s->unit ? s->unit : "", ch, s->label);
+        screen_line(l);
+    }
+    pthread_mutex_unlock(&core_lock);
+    pthread_mutex_lock(&lock);
+    size_t o = (size_t)snprintf(ch, sizeof ch, "@dash,@music,");
+    for (int i = 0; i < napps && o < sizeof ch - 140; i++) if (!apps[i].sys) o += (size_t)snprintf(ch + o, sizeof ch - o, ",%s", apps[i].pkg);
+    snprintf(v, sizeof v, "%s", home_set ? home : "-");
+    pthread_mutex_unlock(&lock);
+    snprintf(l, sizeof l, "S home_app\tScreen\tc\t%s\t0\t1\t\t%s\tHome app", v, ch);
+    screen_line(l);
+    screen_line("S.");
+}
+
 static void command(char *l)
 {
     if (!strncmp(l, "cmd ", 4)) {
         char cmd[32] = ""; long long arg = -1;
-        if (sscanf(l + 4, "%31s %lld", cmd, &arg) >= 1 && sendspin_control(cmd, arg)) fprintf(stderr, "screen: %s refused (no Music Assistant controller)\n", cmd);
+        if (sscanf(l + 4, "%31s %lld", cmd, &arg) >= 1 && musicsrc_control(cmd, arg)) fprintf(stderr, "screen: %s refused by the music player (%s)\n", cmd, musicsrc_player());
     } else if (!strncmp(l, "vol ", 4) || !strncmp(l, "dnd ", 4)) {      /* as the page sets them: Home Assistant told too */
         char v[16], e[160]; snprintf(v, sizeof v, "%d", atoi(l + 4));
         pthread_mutex_lock(&core_lock);
@@ -540,8 +626,29 @@ static void command(char *l)
     else if (!strcmp(l, "timer stop")) { pthread_mutex_lock(&core_lock); core_alarm_stop("the screen"); pthread_mutex_unlock(&core_lock); }
     else if (!strcmp(l, "words clear")) screen_words(SCREEN_WORDS_RUN, NULL);   /* tapped away on the screen */
     else if (!strncmp(l, "timers hide ", 12)) { atomic_store(&hide_req, (unsigned)strtoul(l + 12, NULL, 10) + 1); screen_timers_changed(); }
+    else if (!strcmp(l, "sl")) settings_list();                /* the Echo's Settings screen */
+    else if (!strncmp(l, "ss ", 3)) {
+        char *t = strchr(l + 3, '\t'), e[200] = "";
+        if (t) {
+            *t++ = 0;
+            if (!strcmp(l + 3, "home_app")) { if (screen_set_home(!strcmp(t, "-") ? NULL : t)) fprintf(stderr, "screen: settings screen: no such home app\n"); }
+            else {
+                pthread_mutex_lock(&core_lock);
+                if (settings_set(l + 3, t, e, sizeof e)) fprintf(stderr, "screen: settings screen: %s: %s\n", l + 3, e);
+                pthread_mutex_unlock(&core_lock);
+            }
+            fprintf(stderr, "screen: the settings screen set %s to %s\n", l + 3, t);
+        }
+        settings_list();
+    }
+    else if (!strncmp(l, "hw ", 3) || !strncmp(l, "hc ", 3)) {    /* the dashboard: watch values, run an action (ha_link.h) */
+        pthread_mutex_lock(&core_lock);
+        if (l[1] == 'w') esphome_ha_watch(l + 3);
+        else { char *t = strchr(l + 3, '\t'); if (t) *t++ = 0; esphome_ha_action(l + 3, t ? t : ""); }
+        pthread_mutex_unlock(&core_lock);
+    }
     else if (!strncmp(l, "ml ", 3) || !strncmp(l, "mplay ", 6) || !strncmp(l, "mq ", 3) || !strncmp(l, "mg ", 3) || !strncmp(l, "mv ", 3) ||
-             !strncmp(l, "mgv ", 4) || !strncmp(l, "mhere ", 6) || !strncmp(l, "img ", 4) || !strcmp(l, "mparty")) mass_ui(l);
+             !strncmp(l, "mgv ", 4) || !strncmp(l, "mhere ", 6) || !strncmp(l, "img ", 4) || !strcmp(l, "mparty")) musicsrc_ui(l);
 }
 
 static void *commands(void *arg)
@@ -753,7 +860,7 @@ static void *peer_labels(void *arg)
     return NULL;
 }
 
-static struct { int mute, dnd, oobe, evol, kiosk, mpage; char timers[300], peer[64], web[96]; struct core_timer run[NTIMERS]; int nrun; } now_s, sent_s;
+static struct { int mute, dnd, oobe, evol, kiosk, mpage, face, saver; char timers[300], peer[64], web[96]; struct core_timer run[NTIMERS]; int nrun; } now_s, sent_s;
 static struct core_timer hidden[NTIMERS]; static int nhidden = -1;   /* (the writer's) the list tapped away: -1 none */
 static unsigned tl_seq;                                         /* (the writer's) the last "tl" sent */
 
@@ -766,7 +873,7 @@ static void read_core(int slow)
     if (core_timers_ringing(names, sizeof names) <= 0) names[0] = 0;
     now_s.nrun = core_timers_running(now_s.run, NTIMERS);
     pthread_mutex_unlock(&core_lock);
-    now_s.oobe = core_oobe(); now_s.mpage = atomic_load(&music_page);
+    now_s.oobe = core_oobe(); now_s.mpage = atomic_load(&music_page); now_s.face = atomic_load(&face_on); pthread_mutex_lock(&lock); now_s.saver = saver_effective(); pthread_mutex_unlock(&lock);
     clean(now_s.timers, sizeof now_s.timers, names);
     for (int i = 0; i < now_s.nrun; i++) { char c[sizeof now_s.run[0].name]; clean(c, sizeof c, now_s.run[i].name); memcpy(now_s.run[i].name, c, sizeof c); }
     pthread_mutex_lock(&lock);
@@ -927,6 +1034,8 @@ static void *writer(void *arg)
         if (now_s.dnd != sent_s.dnd) put(&o, "dnd %d", now_s.dnd);
         if (now_s.oobe != sent_s.oobe) put(&o, "oobe %d", now_s.oobe);
         if (now_s.mpage != sent_s.mpage) put(&o, "mpage %d", now_s.mpage);
+        if (now_s.face != sent_s.face) put(&o, "fa %d", now_s.face);
+        if (now_s.saver != sent_s.saver) put(&o, "sv %d", now_s.saver);
         if (now_s.evol != sent_s.evol) put(&o, "ev %d", now_s.evol);
         if (strcmp(now_s.timers, sent_s.timers)) put(&o, "timers %s", now_s.timers);
         if (strcmp(now_s.peer, sent_s.peer)) put(&o, "peer %s", now_s.peer);
@@ -948,7 +1057,7 @@ static void *writer(void *arg)
          * a call would never fill the pipe) */
         if (ready_at && atomic_load(&pong_n) == ping_n && now - ping_at >= 3000) { if (!put(&o, "ping %u", ping_n + 1)) { ping_n++; ping_at = now; } }
         /* Music Assistant: the state again for a new UI (not under the lock: mass.c queues it through screen_line) */
-        if (replay) { replay = 0; mass_replay(); }
+        if (replay) { replay = 0; mass_replay(); musicsrc_replay(); }
         pthread_mutex_lock(&lock);
         if (fifo.n) { put_bin(&o, fifo.b, fifo.n); fifo.n = 0; }
         if (fifo.cap > (1u << 20)) { free(fifo.b); fifo.b = NULL; fifo.cap = 0; }
@@ -1002,7 +1111,7 @@ void screen_start(void)
     pthread_mutex_unlock(&lock);
     if (!go) return;
     marker(screen_ui() ? getpid() : 0);                         /* (one of the last run's goes: its pid is no more) */
-    if (screen_ui()) mass_start();
+    if (screen_ui()) { mass_start(); musicsrc_init(); hatimers_init(); }   /* (hatimers: the dashboard's timers in Next timer) */
     if (screen_ui() && !pthread_create(&t, NULL, peer_labels, NULL)) pthread_detach(t);
     for (int i = 0; i < 2; i++) if (!pthread_create(&t, NULL, commands, &cq[i])) pthread_detach(t);
     if (!pthread_create(&t, NULL, writer, NULL)) pthread_detach(t);

@@ -189,6 +189,13 @@ a.tile:hover { text-decoration: none; border-color: color-mix(in srgb, var(--acc
 @container (min-width: 720px) { .row.val { grid-template-columns: minmax(0, 1fr) 340px; } }
 .row-more, .row-status, .row-x { grid-column: 1 / -1; min-width: 0; }
 .row-more { color: var(--muted); font-size: 13.5px; padding: 8px 12px; border-radius: 9px; background: var(--surface-2); }
+.more-wrap { position: relative; display: inline-flex; vertical-align: middle; }
+.row-more.pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; width: max-content; max-width: min(420px, calc(100vw - 24px));
+  background: var(--surface, #1b1d22); border: 1px solid var(--line); box-shadow: 0 8px 28px rgba(0,0,0,.35); font-weight: 400; text-align: left;
+  white-space: normal; line-height: 1.45; opacity: 0; visibility: hidden; transform: translateY(-3px); transition: opacity .12s, transform .12s, visibility 0s .12s; }
+.more-wrap.pinned .row-more.pop { opacity: 1; visibility: visible; transform: none; transition: opacity .12s, transform .12s; }
+@media (hover: hover) { .more-wrap:hover .row-more.pop { opacity: 1; visibility: visible; transform: none; transition: opacity .12s .15s, transform .12s .15s; } }
+.more-wrap.pinned .more-btn { color: var(--accent); }
 .row-more p { margin: 0; max-width: 72ch; }
 .row-more p + * { margin-top: 8px; }
 .row-more .f-ha { margin: 0; padding: 0; }

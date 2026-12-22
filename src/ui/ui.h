@@ -20,7 +20,7 @@
 #define FRAME_MS   33                   /* 30 frames a second while anything moves */
 #define DRAG_MS    16                   /* while a finger moves something or a fling runs */
 #define MAXITEMS   2400
-#define MAXID      8192
+#define MAXID      14336
 #define NTEXT      640
 #define NIMG       192
 #define NHITS      400
@@ -52,23 +52,27 @@
 #define ID_MUSIC   1000                 /* .. 7399 */
 #define ID_DRAWER  7400                 /* .. 7899 */
 #define ID_TOP     7900                 /* .. 8191 */
+#define ID_DASH    8192                 /* .. 12287: the dashboard (dash.c) */
+#define ID_SET     12288                /* .. 14335: the Echo's Settings screen (settings.c) */
 
 /* actions (hits): who handles one goes by its range */
 enum {
     A_NONE,
     A_POKE = 1, A_PLAYPAUSE, A_TOMUSIC, A_ANSWER, A_HANGUP, A_TIMERSTOP, A_WAKE,               /* face.c */
-    A_DR_SHADE = 100, A_DR_HOME, A_DR_MUSIC, A_DR_DND, A_DR_SLEEP, A_DR_VOL, A_DR_PLAY, A_DR_NOW, A_DR_FACE,  /* drawer.c */
+    A_DR_SHADE = 100, A_DR_HOME, A_DR_MUSIC, A_DR_DND, A_DR_SLEEP, A_DR_VOL, A_DR_PLAY, A_DR_NOW, A_DR_FACE, A_DR_SETTINGS,  /* drawer.c */
     A_M_TAB = 200, A_M_HOME, A_M_PLAY, A_M_PREV, A_M_NEXT, A_M_SHUFFLE, A_M_REPEAT, A_M_SEEK, A_M_VOL,  /* music.c */
     A_M_CAT, A_M_ITEM, A_M_BACK, A_M_DPLAY, A_M_DSHUF, A_M_DADD, A_M_DRADIO, A_M_QITEM, A_M_QDEL, A_M_QCLEAR,
     A_M_FIELD, A_M_KEY, A_M_CLEARQ, A_M_KBHIDE, A_M_SPK, A_M_SPKVOL, A_M_GVOL, A_M_LEAVE, A_M_SHEET, A_M_SHADE,
     A_M_GROUPS, A_M_MORE,
+    A_S_BASE = 300,                                                                       /* settings.c */
+    A_D_BASE = 400,                                                                       /* dash.c */
 };
 enum { EV_TAP, EV_LONG, EV_DRAG, EV_DROP };              /* what a hit gets: a tap, a long press, a drag's moves, its end */
 #define HIT_DRAG 1                                        /* a slider: it gets the finger's moves, never a scroller */
 
-enum { V_FACE, V_MUSIC };
+enum { V_FACE, V_MUSIC, V_DASH, V_SETTINGS };
 
-enum { K_FILL, K_RRECT, K_POLY, K_TEXT, K_IMG, K_GRAD, K_STROKE, K_ARC, K_ICON };
+enum { K_FILL, K_RRECT, K_POLY, K_TEXT, K_IMG, K_GRAD, K_STROKE, K_ARC, K_ICON, K_HOLE };
 struct item {
     uint16_t id; uint8_t kind, n; struct rect box, clip;
     float f[8]; uint32_t rgb, rgb2; int alpha; const void *ref; unsigned ver;
@@ -100,7 +104,11 @@ struct mplayer { char id[96], name[64], flags[12], state[12], leader[96], member
 #define MDEPTH 6
 #define MPLAYERS 40
 
+struct mcat { char label[24], what[24]; char kind; };   /* a library chip: what the source calls it, what to ask */
 struct music {
+    /* the music source (hassmic's musicsrc.h, "msrc"): src_other set for one that is not Music Assistant, with the
+     * tabs it fills (bits of T_*: music.c), its name, and its library's chips */
+    int src_other; unsigned src_tabs; char src_label[96]; struct mcat cat_v[8]; int ncat;
     int tab, cat, depth;
     struct mlist *stack[MDEPTH];                /* the library: a category, then what was opened from it */
     struct mlist queue, search;
@@ -195,6 +203,8 @@ struct scene {
     /* setting music_on_screen (MP_*): the music page of our own accord (mp_auto), over the home app it came over (mp_app,
      * own_asked as it was then: mp_own_was; mp_gave: given back, the face under it once it is in front), held off by hand
      * until the track stops (mp_off); the stop seen at (a gap between two tracks is none) */
+    int face_off;                   /* setting screen_face off ("fa 0"): requests, timers and calls leave the dashboard or
+                                       music page in front, the band shows them; a banner for what needs buttons (face.c) */
     int mpage, mp_auto, mp_off, mp_own_was, mp_gave; long long mp_stop_at; char mp_app[96];
     int own_asked;                                  /* the face or the music asked for: the home app not brought back */
     struct ui_image backdrop;                  /* the app the drawer was pulled over */
@@ -213,6 +223,7 @@ struct scene {
 /* scene.c: the display list */
 struct item *emit(struct scene *s, int id, int kind);
 void fill(struct scene *s, int id, struct rect r, uint32_t rgb);
+void hole(struct scene *s, int id, struct rect r);              /* see-through there (gfx_clear) */
 void rrect(struct scene *s, int id, float x0, float y0, float x1, float y1, float rad, uint32_t rgb, int alpha);
 void stroke(struct scene *s, int id, float x0, float y0, float x1, float y1, float rad, float t, uint32_t rgb, int alpha);
 void arc(struct scene *s, int id, float cx, float cy, float r, float t, float a0, float a1, uint32_t rgb, int alpha);
@@ -231,6 +242,8 @@ void app_icon(struct scene *s, int id, const struct ui_icon *ic, float x, float 
 const char *home_app(const struct scene *s);                   /* the app the Echo comes back to; "" our own screen */
 int  home_music(const struct scene *s);                        /* our own screen's rest is the music page (home "@music") */
 int  home_view(const struct scene *s);                         /* what our own screen rests on: V_MUSIC there, else V_FACE */
+int  home_page(const struct scene *s);                         /* our own screen's rest is a page: the music or the dashboard */
+int  page_view(const struct scene *s);                         /* which: V_MUSIC or V_DASH */
 void music_rest(struct scene *s);                              /* the music page as home's rest: shown, where it was */
 int  music_resting(struct scene *s);                           /* resting on it as home, waiting as the face would */
 void hit(struct scene *s, float x0, float y0, float x1, float y1, int act, int arg);
@@ -263,7 +276,7 @@ void fmt_time(char *out, size_t n, long long ms);
 /* widgets.c */
 enum { IC_PLAY, IC_PAUSE, IC_NEXT, IC_PREV, IC_SHUFFLE, IC_REPEAT, IC_REPEAT1, IC_NOTE, IC_QUEUE, IC_LIBRARY, IC_SEARCH,
        IC_SPEAKER, IC_SPEAKERS, IC_HOME, IC_MOON, IC_POWER, IC_BACK, IC_CLOSE, IC_PLUS, IC_CHECK, IC_RADIO, IC_MIC,
-       IC_PERSON, IC_ALBUM, IC_LIST, IC_BACKSPACE, IC_SHIFT, IC_FACE, IC_MORE, IC_GROUP, IC_DISC, IC_QR };
+       IC_PERSON, IC_ALBUM, IC_LIST, IC_BACKSPACE, IC_SHIFT, IC_FACE, IC_MORE, IC_GROUP, IC_DISC, IC_QR, IC_GEAR, IC_INFO, IC_MINUS, IC_CHEVRON };
 void icon(struct scene *s, int id, int which, float cx, float cy, float r, uint32_t col, uint32_t bg);   /* id .. id + 7 */
 /* id .. id + 9 (its icon from id + 1); round_button id .. id + 8 */
 void button(struct scene *s, int id, float x0, float y0, float x1, float y1, const char *label, int ic, uint32_t bg, uint32_t fg, int act, int arg);
@@ -294,6 +307,8 @@ long long face_saver_at(struct scene *s);   /* when it would, nothing happening;
 void face_init(struct scene *s, long long now);
 void face_pattern(struct scene *s, int p, int on, long long ago);
 int  pat_find(const char *name);
+int  face_stays_off(struct scene *s);  /* setting screen_face off, our page in front: requests leave it there */
+int  face_banner(struct scene *s);     /* over the page then: a ringing timer's or a call's buttons (0: nothing moves) */
 
 /* drawer.c */
 int  drawer_step(struct scene *s, float dt);                    /* before the frame: 2 while it moves */
@@ -303,6 +318,12 @@ void drawer_pull(struct scene *s, int y, int ev);               /* the top edge'
 int  drawer_open(const struct scene *s);
 void drawer_close(struct scene *s, int back_to_app);
 void drawer_close_now(struct scene *s);                        /* gone at once, nothing launched */
+
+/* settings.c: the Echo's own Settings screen (V_SETTINGS) */
+void settings_open(struct scene *s);
+void settings_view(struct scene *s, float dt, int *moving, long long *due);
+int  settings_act(struct scene *s, int a, int arg, int ev);
+int  settings_msg(struct scene *s, const char *cmd, const char *a);   /* 1: one of its lines (S, S.) */
 
 /* words.c */
 int  words_msg(struct scene *s, const char *cmd, const char *a);   /* 1: one of its messages (wo wh wr ws tl) */
@@ -319,6 +340,22 @@ void music_show(struct scene *s, int tab);                      /* by hand (the 
 void music_page(struct scene *s);                               /* the Playing tab of our own accord (scene.c music_page_tick) */
 int  music_page_as_opened(const struct scene *s);              /* still the Playing tab, nothing opened on it */
 int  music_party_shown(const struct scene *s);                 /* the Party tab, a QR code on it (the screen kept on) */
+/* dash.c: the dashboard ("@dash" as home): Home Assistant's tiles and switches, pages swiped sideways */
+void dash_init(struct scene *s);
+void dash_view(struct scene *s, float dt, int *moving, long long *due);
+int  dash_act(struct scene *s, int a, int arg, int ev);
+int  dash_msg(struct scene *s, const char *cmd, const char *a);   /* 1: one of its messages (hs) */
+int  dash_present(void);
+int  dash_storm_rect(const struct scene *s, struct rect *r);
+void dash_storm_live(int on);
+int  dash_storm_layer(const struct scene *s, struct rect *r);
+int  dash_saving(void);
+int  dash_storm_needed(const struct scene *s);
+int  dash_has_saver(void);
+void dash_saver_kind(int k);           /* the setting screen_saver: 0 none, 1 the clock, 2 Data Storm ("sv") */
+int  dash_fetched(int slot, uint32_t *px, int w, int h);       /* a picture came (scene_fetched): takes it; 1 shown */
+int  dash_sheet_open(void);
+#define A_D_SHADE_ACT (A_D_BASE + 3)                             /* its question's shade: nothing under it scrolls */
 /* scene.c, setting music_on_screen: off, the music page in place of the face, and over the home app too */
 enum { MP_OFF, MP_FACE, MP_HOME };
 void music_page_hold(struct scene *s);                          /* the face or an app chosen by hand: no page until the track stops */

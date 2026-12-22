@@ -91,6 +91,8 @@
 #include "ringalert.h"
 #include "ringlive.h"
 #include "screen.h"
+#include "ha_link.h"
+#include "hatimers.h"
 #include "board.h"
 #include "core.h"
 #include "esphome_api.h"
@@ -184,7 +186,8 @@ enum { KEY_NOISE = 2, KEY_MIC_LEVEL, KEY_MULT, KEY_MUTE, KEY_WAKE_SOUND, KEY_SEN
        KEY_ULTRASOUND_MOTION, KEY_ULTRASOUND_RANGE, KEY_ULTRASOUND_SENS,
        KEY_WIFI_SIGNAL, KEY_AMBIENT_TEMP, KEY_AUDIO_JACK,
        /* the ring's alerts (ringalert.h), this fork's: keys of their own, out of the way of upstream's next ones */
-       KEY_RING_ALERT_SVC = 0x3f000001, KEY_RING_TIMER_SVC, KEY_RING_TIMERS_CLEAR, KEY_RING_ALERT_STATE };
+       KEY_RING_ALERT_SVC = 0x3f000001, KEY_RING_TIMER_SVC, KEY_RING_TIMERS_CLEAR, KEY_RING_ALERT_STATE,
+       KEY_SCR_FACE };                  /* the screen's face for requests (screen.h screen_face) */
 enum { MP_KEY = 1, MP_IDLE = 1, MP_PLAYING = 2, MP_PAUSED = 3, MP_CMD_PLAY = 0, MP_CMD_PAUSE = 1, MP_CMD_STOP = 2, MP_CMD_MUTE = 3, MP_CMD_UNMUTE = 4 };
 /* A music plugin is listed (plugin.h plugin_has_music, docs/plugins.md 4.7): the media player offers pause and play
  * besides, for what the plugin plays; without one the features stay what they were */
@@ -218,6 +221,8 @@ static char tts_url[1024];              /* lock held: reply URL of the running p
 static int announcing, media_playing;   /* lock held */
 static void announce_done(void);
 static void home_subscribe(int c);                   /* zone.home: Home Assistant's home location (below) */
+static void haw_subscribe(int c, int from);          /* the screen's entities (ha_link.h, below) */
+static void haw_value(const char *ent, const char *attr, const char *v);
 static void home_state(const char *attr, const char *v);
 static atomic_int media_busy;
 static struct media_job *media_cur;    /* lock held: the job holding media_busy, for cancel() */
@@ -626,13 +631,15 @@ static void send_setting(int key)       /* lock held */
     case KEY_TIMER_RINGING: pb_uint(&b, 2, core_timers_ringing(NULL, 0) > 0); send_state(BINARY_SENSOR_STATE, &b); break;
     case KEY_TIMER_NAMES: { PB(t, 320); char names[288]; core_timers_ringing(names, sizeof names);
         pb_fixed32(&t, 1, key); pb_str(&t, 2, names); send_state(TEXT_SENSOR_STATE, &t); } break;
-    case KEY_NEXT_TIMER: case KEY_NEXT_TIMER_NAME: {    /* unknown while none runs (paused ones do not) */
+    case KEY_NEXT_TIMER: case KEY_NEXT_TIMER_NAME: {    /* while none runs (paused ones do not): the time unknown (a
+                                                           timestamp has no word for none), the name "none" */
         PB(t, 128); char tname[64], end[32] = ""; long long left; int on = core_timer_next(tname, sizeof tname, NULL, &left);
         if (on && key == KEY_NEXT_TIMER) timer_end_text(end, sizeof end, left);
-        pb_fixed32(&t, 1, key); pb_str(&t, 2, !on ? "" : key == KEY_NEXT_TIMER ? end : tname); pb_uint(&t, 3, !on);
+        pb_fixed32(&t, 1, key); pb_str(&t, 2, !on ? (key == KEY_NEXT_TIMER ? "" : "none") : key == KEY_NEXT_TIMER ? end : tname);
+        pb_uint(&t, 3, !on && key == KEY_NEXT_TIMER);
         send_state(TEXT_SENSOR_STATE, &t); } break;
     case KEY_NEXT_TIMER_LENGTH: { unsigned total = 0; int on = core_timer_next(NULL, 0, &total, NULL);
-        pb_float(&b, 2, (float)total); pb_uint(&b, 3, !on); send_state(SENSOR_STATE, &b); } break;
+        pb_float(&b, 2, on ? (float)total : 0); send_state(SENSOR_STATE, &b); } break;   /* (none runs: 0 s) */
     case KEY_PHONE_STATE: case KEY_PHONE_CALLER: case KEY_PHONE_DEVICE: { PB(t, 160); char caller[64], phone[80];
         int st = hfp_status(caller, sizeof caller, phone, sizeof phone);
         pb_fixed32(&t, 1, key); pb_str(&t, 2, key == KEY_PHONE_STATE ? hfp_states[st] : key == KEY_PHONE_CALLER ? caller : phone);
@@ -671,6 +678,7 @@ static void send_setting(int key)       /* lock held */
         pb_float(&b, 2, core_kind_volume(key - KEY_ASSIST_VOLUME, -1)); send_state(NUMBER_STATE, &b); break;
     case KEY_LED_BRIGHTNESS: { int v = core_led_brightness(-1); if (v >= 0) { pb_float(&b, 2, v); send_state(NUMBER_STATE, &b); } } break;
     case KEY_SCR_AUTO: pb_uint(&b, 2, settings_on("screen_brightness_auto")); send_state(SWITCH_STATE, &b); break;
+    case KEY_SCR_FACE: pb_uint(&b, 2, settings_on("screen_face")); send_state(SWITCH_STATE, &b); break;
     case KEY_SCR_LEVEL: case KEY_SCR_ADJUST:
         pb_float(&b, 2, settings_get(settings_find(key == KEY_SCR_LEVEL ? "screen_brightness" : "screen_brightness_adjust")));
         send_state(NUMBER_STATE, &b); break;
@@ -849,7 +857,7 @@ static void send_light_states(void)     /* lock held */
     send_setting(KEY_RING_FILL); send_setting(KEY_RING_ROTATION);
     for (int i = 0; i < RING_LEDS_MAX; i++) send_setting(KEY_LIVE_LED + i);
     send_setting(KEY_LIVE_DESIGN);
-    send_setting(KEY_SCR_AUTO); send_setting(KEY_SCR_LEVEL); send_setting(KEY_SCR_ADJUST);
+    send_setting(KEY_SCR_AUTO); send_setting(KEY_SCR_LEVEL); send_setting(KEY_SCR_ADJUST); send_setting(KEY_SCR_FACE);
 }
 
 static void send_light_entities(void)
@@ -947,6 +955,9 @@ static void send_light_entities(void)
           pb_str(&b, 3, "Adaptive brightness adjustment"); pb_str(&b, 5, "mdi:brightness-percent"); pb_float(&b, 6, -100);
           pb_float(&b, 7, 100); pb_float(&b, 8, 1); pb_uint(&b, 10, 1); pb_uint(&b, 12, 2); send_msg(LIST_NUMBER, &b); }
     }
+    /* the face for requests (settings.c screen_face): off, the dashboard or music page stays and the band shows them */
+    if (listed(KEY_SCR_FACE)) { PB(b, 160); pb_str(&b, 1, "face_for_requests"); pb_fixed32(&b, 2, KEY_SCR_FACE); pb_str(&b, 3, "Face for requests");
+          pb_str(&b, 5, "mdi:emoticon-outline"); pb_uint(&b, 8, 1); send_msg(LIST_SWITCH, &b); }
     /* separate volumes (main.c): the three beside the media player's, which is the music's; no entity category, controls
      * like the media player's volume */
     static const char *const vol_ids[VOL_KINDS] = { "assistant_volume", "sounds_volume", "timer_volume", "call_volume" };
@@ -987,6 +998,7 @@ static int listed(int key)
     case KEY_AUDIO_JACK: return jack_present() && settings_on("audio_jack");
     case KEY_LED_AUTO: return have_auto;
     case KEY_SCR_AUTO: case KEY_SCR_LEVEL: case KEY_SCR_ADJUST: return settings_find("screen_brightness_auto") != NULL;
+    case KEY_SCR_FACE: return settings_find("screen_face") != NULL;
     case KEY_LUX: return have_light && settings_on("light_sensor");
     case KEY_LIGHT: return ring_custom() || ringlive_enabled();             /* the palette's, or drawn live */
     case KEY_RING_ALERT_SVC: case KEY_RING_TIMER_SVC: case KEY_RING_TIMERS_CLEAR: case KEY_RING_ALERT_STATE:
@@ -1228,7 +1240,7 @@ static void send_setting_entities(void)
     /* The running timer that ends first, for a display elsewhere (an Assist timer is no entity): when it ends (a
      * timestamp, so the countdown is "{{ as_timestamp(states('sensor.<node>_next_timer')) - now().timestamp() }}" and
      * nothing has to be sent each second), its name ("" for "a timer for 5 minutes") and the length it was set for (a
-     * progress ring).  Unknown while none runs; paused ones are left out.  Name and length before the end, so a
+     * progress ring).  While none runs: the time unknown, the name "none", the length 0; paused ones are left out.  Name and length before the end, so a
      * trigger on "Next timer" finds them set */
     { PB(b, 128); pb_str(&b, 1, "next_timer_name"); pb_fixed32(&b, 2, KEY_NEXT_TIMER_NAME); pb_str(&b, 3, "Next timer name");
       pb_str(&b, 5, "mdi:timer-outline"); send_msg(LIST_TEXT_SENSOR, &b); }
@@ -1375,6 +1387,9 @@ static void on_setting(unsigned type, const unsigned char *p, const unsigned cha
     }
     else if (type == NUMBER_COMMAND && key == KEY_LED_BRIGHTNESS) {                  /* a level of its own: auto off, or it moves */
         core_led_brightness(num < 0 ? 0 : (int)lroundf(num)); settings_save(); send_setting(KEY_LED_AUTO); send_setting(key); return;
+    }
+    else if (type == SWITCH_COMMAND && key == KEY_SCR_FACE && listed(key)) {                  /* saved, shown: settings.c */
+        char e[80]; settings_set("screen_face", on ? "on" : "off", e, sizeof e); return;
     }
     else if (type == SWITCH_COMMAND && key == KEY_SCR_AUTO && listed(key)) {                  /* saved, shown: settings.c */
         char e[80]; settings_set("screen_brightness_auto", on ? "on" : "off", e, sizeof e); return;
@@ -2389,7 +2404,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
     case SUBSCRIBE_HA_STATES:
         if (c < 0) break;
         clients[c].ha_states = 1;
-        if (clients[c].keyed) home_subscribe(c);
+        if (clients[c].keyed) { home_subscribe(c); haw_subscribe(c, 0); }
         break;
     case HA_STATE: {
         /* a state we asked for (arb_request): only from Home Assistant itself, the client holding the device key */
@@ -2401,6 +2416,7 @@ static int handle(unsigned type, const unsigned char *p, size_t len)
         }
         if (c < 0 || !clients[c].keyed) break;
         if (!strcmp(ent, "zone.home") && attr[0]) { home_state(attr, st); break; }
+        haw_value(ent, attr, st);                                   /* the screen's dashboard (ha_link.h) */
         if (attr[0] || !arb_running()) break;
         arb_ha_state(ent, st);
     } break;
@@ -2726,6 +2742,88 @@ static void home_state(const char *attr, const char *v)
     if (i < 0) return;
     home_at[i] = e != v && !*e ? d : NAN;               /* HA sends str(float); anything else: none */
     if (!isnan(home_at[0]) && !isnan(home_at[1])) clock_home(home_at[0], home_at[1]);
+}
+
+/* The screen's Home Assistant link (ha_link.h): the entities and attributes its dashboard shows, subscribed on each
+ * keyed link as zone.home is (no permission needed), every change relayed to the UI; and the actions its tiles run,
+ * as HomeassistantActionRequest, which Home Assistant runs only where the device may perform actions.  Lock held */
+#define HAW_MAX 256
+static struct { char ent[96], attr[48], val[300]; int have; } haw[HAW_MAX];   /* have: a value came on this link */
+static int nhaw;
+
+static int haw_find(const char *ent, const char *attr)
+{
+    for (int i = 0; i < nhaw; i++) if (!strcmp(haw[i].ent, ent) && !strcmp(haw[i].attr, attr)) return i;
+    return -1;
+}
+
+/* a watched value from Home Assistant: kept (a UI started again asks for it, and HA sends only changes), relayed */
+static void timers_changed(void);
+static void haw_value(const char *ent, const char *attr, const char *v)
+{
+    int i = haw_find(ent, attr);
+    if (i < 0) return;
+    int same = haw[i].have && !strcmp(haw[i].val, v);
+    snprintf(haw[i].val, sizeof haw[i].val, "%s", v); haw[i].have = 1;
+    screen_ha_state(ent, attr, v);
+    if (!same && hatimers_value(ent, attr, v)) timers_changed();   /* a dashboard timer: the Next timer sensors again */
+}
+
+/* the watches from index from on: a link's first time (0), or the ones a new list added.  Home Assistant has no
+ * unsubscribe: a watch dropped from the list keeps coming until the link ends, and haw_value drops it */
+static void haw_subscribe(int c, int from)
+{
+    for (int i = from; i < nhaw; i++) {
+        PB(b, 192); pb_str(&b, 1, haw[i].ent);
+        if (haw[i].attr[0]) pb_str(&b, 2, haw[i].attr);
+        send_to(clients[c].fd, HA_STATE_SUB, &b);
+    }
+}
+
+int esphome_ha_watch(const char *list)
+{
+    int old = nhaw, added = 0, n = 0;
+    char ent[96], attr[48];
+    for (const char *p = list; *p; ) {
+        while (*p == ' ') p++;
+        size_t l = strcspn(p, " ");
+        if (!l) break;
+        const char *colon = memchr(p, ':', l);
+        size_t el = colon ? (size_t)(colon - p) : l, al = colon ? l - el - 1 : 0;
+        if (el && el < sizeof ent && al < sizeof attr && memchr(p, '.', el)) {
+            memcpy(ent, p, el); ent[el] = 0; memcpy(attr, colon ? colon + 1 : "", al); attr[al] = 0;
+            n++;
+            int i = haw_find(ent, attr);
+            if (i >= 0) { if (haw[i].have) screen_ha_state(ent, attr, haw[i].val); }    /* known: what it was, again */
+            else if (nhaw < HAW_MAX) { snprintf(haw[nhaw].ent, sizeof haw[0].ent, "%s", ent); snprintf(haw[nhaw].attr, sizeof haw[0].attr, "%s", attr); haw[nhaw].have = 0; nhaw++; added++; }
+        }
+        p += l;
+    }
+    int links = 0;
+    for (int c = 0; c < MAX_CLIENTS; c++) if (clients[c].fd >= 0 && clients[c].ha_states && clients[c].keyed) { haw_subscribe(c, old); links++; }
+    fprintf(stderr, "screen: watching %d of Home Assistant's values (%d new) on %d link%s\n", nhaw, added, links, links == 1 ? "" : "s");
+    (void)n;
+    return links ? 0 : -1;
+}
+
+/* data: "key=value" pairs, tab separated (values as Home Assistant's YAML takes text: "0:10:00", an entity id) */
+int esphome_ha_action(const char *action, const char *data)
+{
+    PB(b, 1024); int n = 0;
+    pb_str(&b, 1, action);
+    char kv[256];
+    for (const char *p = data ? data : ""; *p; ) {
+        size_t l = strcspn(p, "\t");
+        if (l && l < sizeof kv) {
+            memcpy(kv, p, l); kv[l] = 0;
+            char *eq = strchr(kv, '=');
+            if (eq && eq != kv) { *eq = 0; pb_map(&b, 2, kv, eq + 1); }
+        }
+        p += l; if (*p) p++;
+    }
+    for (int c = 0; c < MAX_CLIENTS; c++) if (clients[c].fd >= 0 && clients[c].actions && clients[c].keyed) { send_to(clients[c].fd, HA_ACTION, &b); n++; }
+    fprintf(stderr, "screen: %s %s\n", action, n ? "asked of Home Assistant" : "not run: no keyed link takes actions");
+    return n ? 0 : -1;
 }
 
 /* lock held: ask Home Assistant once for an entity's state (needs no permission: HA answers any device) */

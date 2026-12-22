@@ -227,7 +227,10 @@ screen instead: the ring laid out in a line.
 - The light **Light ring** works there too, in any colour, and so do your [designs](Light-ring-designs.md).
 - The screen wakes for the band and sleeps 5 minutes after the last light (1 minute with the microphones off or in
   do not disturb). **Screen › When idle › Screen sleeps after** changes the 5 minutes (0 keeps the screen on), and
-  **Clock when idle** shows the time instead of going dark.
+  **Screen saver** can show the time, or Data Storm, instead of going dark.
+- **With Face for requests off** (**Screen › Face for requests**), the dashboard or the music page stays in front
+  during a request, and the band shows it: listening and thinking as always, and the reply as a level meter that
+  moves with the voice. See [the dashboard](Dashboard.md#requests-timers-and-calls-on-the-dashboard).
 - Your words, the reply and timers can show on the screen too. The screen itself: [Echo Show](Echo-Show.md).
 
 ## When something goes wrong

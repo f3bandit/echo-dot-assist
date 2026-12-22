@@ -167,6 +167,27 @@ void icon(struct scene *s, int id, int which, float cx, float cy, float r, uint3
         }
         arc(s, id + 2, cx, cy + 0.05f * r, 0.55f * r, t, 0.55f, 3.14159f - 0.55f, col, 255);
         break;
+    case IC_GEAR:                                               /* four bars through the middle for the teeth, the wheel, its hole */
+        for (int i = 0; i < 4; i++) {
+            float a = i * PI / 4, ca = cosf(a), sa = sinf(a), L = 0.92f * r, W = 0.17f * r;
+            float q[] = { cx + ca * L - sa * W, cy + sa * L + ca * W, cx + ca * L + sa * W, cy + sa * L - ca * W,
+                          cx - ca * L + sa * W, cy - sa * L - ca * W, cx - ca * L - sa * W, cy - sa * L + ca * W };
+            poly(s, id + 2 + i, q, 4, col, 255);
+        }
+        rrect(s, id, cx - 0.68f * r, cy - 0.68f * r, cx + 0.68f * r, cy + 0.68f * r, 0.68f * r, col, 255);
+        rrect(s, id + 1, cx - 0.28f * r, cy - 0.28f * r, cx + 0.28f * r, cy + 0.28f * r, 0.28f * r, bg, 255);
+        break;
+    case IC_CHEVRON:                                            /* > : a list to pick from */
+        seg(s, id, cx - 0.3f * r, cy - 0.65f * r, cx + 0.35f * r, cy, t * 1.1f, col);
+        seg(s, id + 3, cx + 0.35f * r, cy, cx - 0.3f * r, cy + 0.65f * r, t * 1.1f, col);
+        break;
+    case IC_MINUS: seg(s, id, cx - 0.62f * r, cy, cx + 0.62f * r, cy, t * 1.2f, col); break;
+    case IC_INFO:                                               /* a ring with an i in it: the help */
+        rrect(s, id, cx - 0.9f * r, cy - 0.9f * r, cx + 0.9f * r, cy + 0.9f * r, 0.9f * r, col, 255);
+        rrect(s, id + 1, cx - 0.9f * r + t, cy - 0.9f * r + t, cx + 0.9f * r - t, cy + 0.9f * r - t, 0.9f * r - t, bg, 255);
+        rrect(s, id + 2, cx - 0.11f * r, cy - 0.1f * r, cx + 0.11f * r, cy + 0.52f * r, 0.06f * r, col, 255);
+        rrect(s, id + 3, cx - 0.13f * r, cy - 0.52f * r, cx + 0.13f * r, cy - 0.26f * r, 0.13f * r, col, 255);
+        break;
     case IC_MORE:
         for (int i = 0; i < 3; i++) {
             float x = cx + (i - 1) * 0.6f * r;

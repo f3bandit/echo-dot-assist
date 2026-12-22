@@ -1,9 +1,10 @@
 # Echo Show
 
 What the Echo Show's screen does as a Home Assistant satellite: the face, the menu you pull down from the top, the
-home app, music, the clock, words and timers, brightness, and Music Assistant on the screen. This page is for the
-**Echo Show 5 and Echo Show 8, both generations**. Showing a Home Assistant dashboard with Kiosk Satellite has
-[a page of its own](Kiosk-Satellite.md); the band of light along the bottom of the screen is on
+home app, the dashboard, music, the screen saver, words and timers, brightness, the settings on the Echo itself, and
+Music Assistant on the screen. This page is for the
+**Echo Show 5 and Echo Show 8, both generations**. The Echo's own Home Assistant dashboard has
+[a page of its own](Dashboard.md), and so does [Kiosk Satellite](Kiosk-Satellite.md); the band of light along the bottom of the screen is on
 [Light ring](Light-ring.md#echo-show-the-light-band).
 
 > [!TIP]
@@ -16,8 +17,9 @@ home app, music, the clock, words and timers, brightness, and Music Assistant on
 - [The face](#the-face)
 - [The menu at the top](#the-menu-at-the-top)
 - [The home app](#the-home-app)
+- [Settings on the Echo itself](#settings-on-the-echo-itself)
 - [Music on the screen](#music-on-the-screen)
-- [Clock when idle](#clock-when-idle)
+- [The screen saver](#the-screen-saver)
 - [Motion and the screen](#motion-and-the-screen)
 - [Brightness](#brightness)
 - [Words and timers](#words-and-timers)
@@ -42,8 +44,8 @@ Assistant is on the **Music & Bluetooth** page). Its cards:
 
 | Card | What is in it |
 |---|---|
-| (first card, no title) | **Home app**, **Music on the screen while it plays**, **Light band** |
-| **When idle** | **Screen sleeps after**, **Clock when idle**, and the two motion switches |
+| (first card, no title) | **Home app**, **Music on the screen while it plays**, **Light band**, **Face for requests**, **Music player** |
+| **When idle** | **Screen sleeps after**, **Screen saver**, and the two motion switches |
 | **Brightness** (on the Echo Show 8 2nd gen: **Brightness and colour**) | **Adaptive brightness**, **Screen brightness**, **Adaptive brightness adjustment**, and **Adaptive colour** where there is one |
 | **Words and timers** | **Speech on screen**, **Speech stays for**, **Timers on screen** |
 
@@ -67,6 +69,17 @@ The face shows on the Echo's own home screen. Its eyes follow the assistant:
 
 Tap the eyes and they smile.
 
+**Face for requests** (**Screen › Face for requests**, on by default; also a switch in Home Assistant). With
+[the dashboard](Dashboard.md) or the music page as the Home app:
+
+- **On**: a request, a call or a ringing timer brings the face, and the page comes back 15 seconds after.
+- **Off**: the page stays in front. The light band along the bottom shows listening and thinking as always, and
+  while the reply plays it moves with the voice, like a level meter. A ringing timer's **Stop**, and a call's
+  **Answer**, **Decline** or **End**, show as a banner along the bottom of the page. The menu's **Face** button is
+  hidden.
+
+With the face itself as the Home app, it shows whatever this says.
+
 **Below the eyes**: the clock, in Home Assistant's time zone (12-hour where the Echo's language is US, Canadian or
 Australian English), or what Music Assistant plays, with play/pause. Tap it for the music. A request, a ringing timer
 or a Drop In bring the face back from the music.
@@ -80,10 +93,12 @@ Pull down from the top edge of the screen, whatever shows, as on Amazon's own Ec
 In it:
 
 - **Home**: the home app.
-- **Face**: shown where the home app is another app, or the music page.
-- **Music**: the music page.
+- **Face**: shown where the home app is another app, the dashboard or the music page, and not while **Face for
+  requests** is off.
+- **Music**: the music page, with the [music player](Echo-Show-music.md#choosing-the-music-player) chosen.
 - **Do not disturb**.
 - **Screen off**: a touch wakes it again.
+- **Settings**: the [settings on the Echo itself](#settings-on-the-echo-itself).
 - **What plays**: tap it for the music.
 - **The Echo's volume**.
 
@@ -101,6 +116,7 @@ installed on the Echo; Android's own (its Music, Downloads, Settings) are left o
 |---|---|
 | Kiosk Satellite (default where it is installed) | the [Kiosk Satellite](Kiosk-Satellite.md) app |
 | The face (default otherwise) | [the face](#the-face) |
+| The dashboard | [the Echo's own dashboard](Dashboard.md), from `dash.conf` |
 | The music page | [the music page](Echo-Show-music.md) |
 | any app you installed | that app |
 
@@ -109,8 +125,23 @@ A new choice applies at once.
 **The music page as home.** The face still comes for a request, a timer or a call (and with its own button on the
 page, or the menu's **Face**). The music page comes back, on the tab it was on, once the face has been idle and
 untouched for 15 seconds. So the Party tab's QR code stays up through a party. With
-[Clock when idle](#clock-when-idle) on, the music page waits as the face does, and the clock takes over after the
+the [screen saver](#the-screen-saver) on **Clock**, the music page waits as the face does, and the clock takes over after the
 same time, until a touch; not on the Party tab, which keeps the screen on.
+
+## Settings on the Echo itself
+
+The menu's **Settings** button (the gear) opens the same settings the [settings page](Settings-page.md) has, on the
+Echo's own screen: the same pages (Voice, Wake word, Sound, Lights, Screen, Music & Bluetooth, …), the same settings
+in the same order, and the same words for them.
+
+- **Down the left**: the pages. On the **Screen** page, **Home app** comes first.
+- **A switch** toggles. **A choice** opens a list to pick from. **A number** has **−** and **+**.
+- **ⓘ** beside a setting shows its full explanation.
+- A change takes effect at once, and the settings page shows it too (and the other way round).
+- The back arrow at the top left, or 3 minutes untouched, closes it.
+
+Things that need typing or a file (Music Assistant's or Otogakure's token, Wi-Fi passwords, sound files, plugins)
+stay on the settings page.
 
 ## Music on the screen
 
@@ -131,11 +162,22 @@ Echo, the Playing tab (the big cover) shows instead, until the music stops.
   going back to the app, keeps the music page away until the music has stopped. A face chosen that way stays, as it
   always has, until the menu's **Home** brings the home app back.
 
-## Clock when idle
+## The screen saver
 
-**Screen › When idle › Clock when idle**, off by default. A clock for the nightstand: where the screen would go dark,
-it shows the time across the whole screen instead, with the date under it (in the [language you
-speak](Wake-words.md#the-language-you-speak)).
+**Screen › When idle › Screen saver** picks what shows once nothing has happened for a while:
+
+| Choice | What shows |
+|---|---|
+| **None** | The screen goes dark after **Screen sleeps after**. |
+| **Clock** | The clock below, instead of going dark. |
+| **Data Storm** (default) | With [the dashboard](Dashboard.md) as the Home app: Data Storm over the whole screen with its clock, after the time the dashboard's file sets (a minute by default), then dark after **Screen sleeps after**. See [the dashboard's screen saver](Dashboard.md#data-storm-behind-it-and-the-screen-saver). Elsewhere: dark, as **None**. |
+
+An Echo that had **Clock when idle** on starts with **Clock**.
+
+### The clock
+
+A clock for the nightstand: where the screen would go dark, it shows the time across the whole screen instead, with
+the date under it (in the [language you speak](Wake-words.md#the-language-you-speak)).
 
 ![The clock when idle: the time in large white digits, and the date below it.](img/screen/clock.png)
 
@@ -239,7 +281,8 @@ top.
 
 Music Assistant plays on the Echo by itself, and the screen shows what plays. With a token from Music Assistant the
 screen also has the queue, the library, search, the speakers and a party's QR code: all of it is on
-[Music Assistant on the Echo Show](Echo-Show-music.md).
+[Music on the Echo Show](Echo-Show-music.md). The music page can show a Home Assistant media player or Otogakure
+instead: see [Choosing the music player](Echo-Show-music.md#choosing-the-music-player).
 
 ## When something goes wrong
 

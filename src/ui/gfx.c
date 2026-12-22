@@ -32,13 +32,22 @@ struct rect rect_or(struct rect a, struct rect b)
     return (struct rect){ a.x0 < b.x0 ? a.x0 : b.x0, a.y0 < b.y0 ? a.y0 : b.y0, a.x1 > b.x1 ? a.x1 : b.x1, a.y1 > b.y1 ? a.y1 : b.y1 };
 }
 
-/* one pixel (0xXXBBGGRR) towards a colour (the same layout) by a of 256 */
+/* one pixel (0xAABBGGRR) towards a colour (the same layout, opaque) by a of 256: opaque, as ever, except over a hole
+ * (gfx_clear: alpha 0, the dashboard's Data Storm window), where it keeps its coverage as alpha (premultiplied, as
+ * SurfaceFlinger takes the layer), so the edges of what is drawn over the hole blend with what shows through */
 static inline uint32_t blend(uint32_t d, uint32_t s, unsigned a)
 {
     unsigned ia = 256 - a;                      /* two channels per multiply, 16 bits apart: no carry between them */
     uint32_t rb = ((d & 0x00FF00FF) * ia + (s & 0x00FF00FF) * a) >> 8 & 0x00FF00FF;
     uint32_t g = ((d & 0x0000FF00) * ia + (s & 0x0000FF00) * a) >> 8 & 0x0000FF00;
-    return 0xFF000000u | rb | g;
+    unsigned al = d >> 24 ? 255u : a > 255 ? 255u : a;   /* over a hole (alpha 0) the coverage, else opaque as ever */
+    return al << 24 | rb | g;
+}
+
+void gfx_clear(struct gfx *g, struct rect r)
+{
+    r = rect_and(r, g->clip);
+    for (int y = r.y0; y < r.y1; y++) memset(g->px + (size_t)y * g->stride + r.x0, 0, (size_t)(r.x1 - r.x0) * 4);
 }
 
 void gfx_fill(struct gfx *g, struct rect r, uint32_t rgb)
@@ -202,7 +211,7 @@ void gfx_image_scaled(struct gfx *g, int x, int y, int dw, int dh, const uint32_
             float fx = (xx - x + 0.5f) * sx - 0.5f; int x0 = (int)floorf(fx); float tx = fx - x0;
             int xa = clampi(x0, 0, w - 1), xb = clampi(x0 + 1, 0, w - 1);
             unsigned wx = (unsigned)(tx * 256);
-            uint32_t top = blend(ra[xa], ra[xb], wx), bot = blend(rb_[xa], rb_[xb], wx), s = blend(top, bot, wy);
+            uint32_t top = blend(ra[xa], ra[xb], wx), bot = blend(rb_[xa], rb_[xb], wx), s = blend(top, bot, wy) | 0xFF000000u;   /* (an image's own alpha byte: not ours) */
             if (rad > 0) {
                 float qx = fabsf(xx - x + 0.5f - hw) - ix;
                 if (qx > 0 && qy > 0) {

@@ -103,7 +103,8 @@ Almost every answer starts with the log: [Reading the log](Reading-the-log.md).
 | The light ring: your colour does not show, or goes away | [Light ring](Light-ring.md#my-colour-does-not-show-or-goes-away) |
 | The settings page says the ring's animations are not installed | [Light ring](Light-ring.md#the-settings-page-says-the-rings-animations-are-not-installed) |
 | Echo Show: the screen | [Echo Show](Echo-Show.md#when-something-goes-wrong) |
-| Echo Show: the music tabs | [Music Assistant on the Echo Show](Echo-Show-music.md#when-something-goes-wrong) |
+| Echo Show: the dashboard | [The dashboard](Dashboard.md#when-something-goes-wrong) |
+| Echo Show: the music tabs, Otogakure | [Music on the Echo Show](Echo-Show-music.md#when-something-goes-wrong) |
 | Kiosk Satellite | [Kiosk Satellite](Kiosk-Satellite.md#when-something-goes-wrong) |
 | Sensors: false alarms, unknown values | [Sensors](Sensors.md#when-something-goes-wrong) |
 | Thread and Zigbee | [Thread and Zigbee](Thread-and-Zigbee.md#when-something-goes-wrong) |

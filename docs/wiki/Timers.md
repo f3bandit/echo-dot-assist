@@ -130,7 +130,8 @@ passes them on as three sensors:
 | **Next timer length** | The length it was set for, in seconds. Time added or taken off later does not change it. |
 
 - They follow the timer as it starts, pauses, resumes, gets time added or taken off, is cancelled or rings.
-- A paused timer is left out. With no running timer (or only paused ones), all three are unknown.
+- A paused timer is left out. With no running timer (or only paused ones), **Next timer** is unknown (a timestamp
+  has no word for "none"), **Next timer name** is `none` and **Next timer length** is 0.
 - If Home Assistant restarts while a timer runs, it forgets the timer and never rings it. The Echo drops it
   10 seconds after its end.
 

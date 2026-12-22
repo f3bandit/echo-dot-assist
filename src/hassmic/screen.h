@@ -19,11 +19,20 @@ void screen_music_progress(int state, long long pos_ms, long long dur_ms, int sp
 void screen_music_controller(int volume, int muted, const char *commands, const char *repeat, int shuffle);
 void screen_music_art(const void *image, size_t n);      /* JPEG; n 0: none */
 void screen_music_gone(void);                            /* no Music Assistant any more */
+/* the same, from the active music source (musicsrc.h); the five above are Sendspin's, shown only while Music
+ * Assistant is the music player */
+void screen_music_feed_meta(const char *title, const char *artist, const char *album);
+void screen_music_feed_progress(int state, long long pos_ms, long long dur_ms, int speed);
+void screen_music_feed_controller(int volume, int muted, const char *commands, const char *repeat, int shuffle);
+void screen_music_feed_art(const void *image, size_t n);
+void screen_music_feed_gone(void);
 /* Music Assistant's API (mass.c): a line for the UI as it is (scene.h), and one followed by bytes (an image); queued,
  * the UI's restart drops what it had not read (mass_replay sends the state again) */
 void screen_line(const char *line);
+/* a watched value of Home Assistant's for the dashboard (ha_link.h): "hs <entity>\t<attribute>\t<value>" to the UI */
+void screen_ha_state(const char *entity, const char *attr, const char *value);
 size_t screen_status_json(char *o, size_t cap);         /* the settings page's Screen page: {"apps","home","kiosk"} */
-int  screen_set_home(const char *pkg);                   /* a package, "" the face, "@music" the music page, NULL none chosen: 0 set */
+int  screen_set_home(const char *pkg);                   /* a package, "" the face, "@music" the music page, "@dash" the dashboard, NULL none chosen: 0 set */
 int  screen_music_page(int set);                         /* setting music_on_screen: the music page while a track plays, 0 off, 1 in place of the face, 2 of the home app too; -1 reads */
 void screen_bin(const char *line, const void *data, size_t n);
 /* The light band (ring_band.c) drawn by the UI process as one more layer: whether that process can run here (no more
@@ -57,6 +66,13 @@ int  screen_keep_on(void);
  * set < 0 reads.  screen_saver: the clock is on and the UI says its face is in front (no app, music page, drawer or
  * setup screen: "front 1"), so the screen itself stays on and the UI does the timeout. */
 int  screen_clock(int set);
+/* screen_face, "Face for requests": 1 (default) a request, a call or a timer bring the face; 0 they leave the dashboard
+ * or the music page in front (src/ui face_stays_off), the light band shows them, the reply's voice as a level meter
+ * (ring_band.c).  -1 where there is no screen; set < 0 reads */
+int  screen_face(int set);
+/* screen_saver, "Screen saver": 0 none (dark after Screen sleeps after), 1 the clock, 2 Data Storm (the dashboard's);
+ * -1 where there is no screen; set < 0 reads */
+int  screen_saver_kind(int set);
 int  screen_sleep_min(int set);
 int  screen_saver(void);
 /* Wi-Fi motion for the screen (wifimotion.c, the feature on): screen_motion_keep, "Motion keeps the screen on": while it

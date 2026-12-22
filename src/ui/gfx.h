@@ -19,6 +19,8 @@ struct rect rect_or(struct rect a, struct rect b);         /* the box around bot
 static inline int rect_empty(struct rect r) { return r.x1 <= r.x0 || r.y1 <= r.y0; }
 
 void gfx_fill(struct gfx *g, struct rect r, uint32_t rgb);
+/* see-through: what is under the layer shows there (a translucent layer: the dashboard's Data Storm, dash.c) */
+void gfx_clear(struct gfx *g, struct rect r);
 void gfx_rrect(struct gfx *g, float x0, float y0, float x1, float y1, float rad, uint32_t rgb, int alpha);
 void gfx_poly(struct gfx *g, const float *xy, int n, uint32_t rgb, int alpha);   /* convex, either winding */
 /* coverage mask (text): 0..255 per pixel */

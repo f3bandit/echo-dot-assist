@@ -170,7 +170,7 @@ async def main(e):
     def upcoming():                     # (seconds until it ends, name, length), or None while unknown
         e, n, l = latest(nxt.key, TextSensorState), latest(nname.key, TextSensorState), latest(nlen.key, SensorState)
         if e is None or n is None or l is None: return "not sent"
-        if e.missing_state or n.missing_state or l.missing_state: return None if e.missing_state == n.missing_state == l.missing_state else "mixed"
+        if e.missing_state: return None if (n.state, n.missing_state, l.state, l.missing_state) == ("none", False, 0, False) else "mixed"   # (none: the name "none", 0 s)
         return round(datetime.fromisoformat(e.state).timestamp() - time.time()), n.state, l.state
     near = lambda left, name, total: (lambda u: isinstance(u, tuple) and abs(u[0] - left) <= 2 and u[1:] == (name, total))(upcoming())
     check(upcoming() is None, f"no timer: the next one unknown: {upcoming()}")

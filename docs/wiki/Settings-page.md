@@ -31,7 +31,8 @@ log in, what each of its pages holds, and how to compare and copy settings and m
 - **Search settings** at the top of the menu (or press the `/` key) finds any setting, and things that are not
   settings (Log, Wi-Fi, Factory reset), on any page, and takes you there.
 - **Every setting** shows its name, one line on what it is for, and its control. The ⓘ beside the name has the full
-  explanation.
+  explanation: point at it and it floats over the page, or click or tap it to keep it up until you tap elsewhere
+  (or press Esc). Opening it moves nothing on the page.
 - **Light or dark**: the page follows your system's colours, or choose Light or Dark at the foot of the menu.
 
 ## Logging in
@@ -56,6 +57,12 @@ There is no password. Someone at the Echo approves your browser by pressing its 
 
 - **On an Echo Show**, which has no action button, press both volume keys together, briefly. (Held for 2 seconds,
   they pair the Echo with your other Echos instead.)
+- **Trusted network** (**System › Trusted network**, off by default): a browser on the Echo's own network (an address
+  that differs from the Echo's only in its last number) goes straight to the page, with no button press. Home
+  Assistant's **Visit** link then opens the page at once. Each such browser is still listed under **Approved
+  browsers**, marked "trusted network", and can be revoked there. With it on, anyone on your network, guests'
+  phones included, can change this Echo's settings. It isn't copied by Compare & copy or an export: each Echo's
+  owner decides it there.
 - **You do this once per browser and Echo.** The browsers you approved are listed under **System › Approved
   browsers**: **Log out** takes this browser out, **Revoke** another one.
 - **Your other Echos let you in without their button.** Echos in one Echo network (see

@@ -76,6 +76,7 @@
 #include "wakeclip.h"
 #include "mww.h"
 #include "core.h"
+#include "hatimers.h"
 #include "ota.h"
 #include "plugin.h"
 #include "hfp.h"
@@ -3016,7 +3017,8 @@ static void *playback_thread(void *arg)
             if (open) {                     /* the reply's level, for the mouth on a screen (screen.h) */
                 const int16_t *pcm = (const int16_t *)it->data; size_t ns = it->len / 2; double e = 0;
                 for (size_t i = 0; i < ns; i += 4) e += (double)pcm[i] * pcm[i];
-                screen_level(ns >= 4 && e > 0 ? (int)lround(100 * log10(e / (ns / 4) / (32768.0 * 32768.0))) : -1000);
+                int db10 = ns >= 4 && e > 0 ? (int)lround(100 * log10(e / (ns / 4) / (32768.0 * 32768.0))) : -1000;
+                screen_level(db10); if (!play_media) ring_reply_level(db10);   /* (the band's meter: replies, not music) */
             }
             /* Home Assistant's media (play_media) for the ring's music effects, stamped with what the stream still
              * holds in front of it (play_write has no queue of its own to ask); not replies or announcements */
@@ -3167,14 +3169,24 @@ int core_timers_running(struct core_timer *t, int max)
     return n;
 }
 
+/* the voice timers set on this Echo, and the dashboard's Home Assistant timers (hatimers.h): whichever ends first */
 int core_timer_next(char *name, size_t cap, unsigned *total, long long *left_ms)
 {
     int best = -1; long long now = mono_ms();
     for (int i = 0; i < nrunning; i++) if (running[i].active && (best < 0 || running[i].end < running[best].end)) best = i;
+    char hn[64]; unsigned ht = 0; long long hl = 0;
+    int h = hatimers_next(hn, sizeof hn, &ht, &hl);
+    long long vl = best >= 0 ? (running[best].end > now ? running[best].end - now : 0) : 0;
+    if (h && (best < 0 || hl < vl)) {
+        if (cap) snprintf(name, cap, "%s", hn);
+        if (total) *total = ht;
+        if (left_ms) *left_ms = hl;
+        return 1;
+    }
     if (best < 0) return 0;
     if (cap) snprintf(name, cap, "%s", running[best].name);
     if (total) *total = running[best].total;
-    if (left_ms) *left_ms = running[best].end > now ? running[best].end - now : 0;
+    if (left_ms) *left_ms = vl;
     return 1;
 }
 

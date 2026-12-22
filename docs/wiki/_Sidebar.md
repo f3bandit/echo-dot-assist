@@ -18,6 +18,7 @@
   - [Your own designs](Light-ring-designs.md)
 - [Sounds](Sounds.md)
 - [Echo Show](Echo-Show.md)
+  - [The dashboard](Dashboard.md)
   - [Music on the screen](Echo-Show-music.md)
   - [Kiosk Satellite](Kiosk-Satellite.md)
 

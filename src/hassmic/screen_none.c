@@ -12,10 +12,16 @@ void screen_music_progress(int state, long long pos_ms, long long dur_ms, int sp
 void screen_music_controller(int volume, int muted, const char *commands, const char *repeat, int shuffle) { (void)volume; (void)muted; (void)commands; (void)repeat; (void)shuffle; }
 void screen_music_art(const void *image, size_t n) { (void)image; (void)n; }
 void screen_music_gone(void) {}
+void screen_music_feed_meta(const char *title, const char *artist, const char *album) { (void)title; (void)artist; (void)album; }
+void screen_music_feed_progress(int state, long long pos_ms, long long dur_ms, int speed) { (void)state; (void)pos_ms; (void)dur_ms; (void)speed; }
+void screen_music_feed_controller(int volume, int muted, const char *commands, const char *repeat, int shuffle) { (void)volume; (void)muted; (void)commands; (void)repeat; (void)shuffle; }
+void screen_music_feed_art(const void *image, size_t n) { (void)image; (void)n; }
+void screen_music_feed_gone(void) {}
 int  screen_ui(void) { return 0; }
 int  screen_width(void) { return 0; }
 int  screen_band(const void *argb, int w) { (void)argb; (void)w; return -1; }
 void screen_line(const char *line) { (void)line; }
+void screen_ha_state(const char *entity, const char *attr, const char *value) { (void)entity; (void)attr; (void)value; }
 void screen_bin(const char *line, const void *data, size_t n) { (void)line; (void)data; (void)n; }
 size_t screen_status_json(char *o, size_t cap) { (void)o; (void)cap; return 0; }
 int  screen_set_home(const char *pkg) { (void)pkg; return -1; }
@@ -27,6 +33,8 @@ int  screen_timers_on(int set) { (void)set; return -1; }
 void screen_timers_changed(void) {}
 int  screen_keep_on(void) { return 0; }
 int  screen_clock(int set) { (void)set; return -1; }
+int  screen_face(int set) { (void)set; return -1; }
+int  screen_saver_kind(int set) { (void)set; return -1; }
 int  screen_sleep_min(int set) { (void)set; return -1; }
 int  screen_saver(void) { return 0; }
 int  screen_motion_keep(int set) { (void)set; return -1; }

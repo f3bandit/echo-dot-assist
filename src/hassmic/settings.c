@@ -18,6 +18,8 @@
 #include "ringlive.h"
 #include "ringstop.h"
 #include "screen.h"
+#include "musicsrc.h"
+#include "web.h"
 #include "sendspin.h"
 #include "sound.h"
 #include "sounds.h"
@@ -53,6 +55,7 @@ static const char *const dropin_answers[2] = { "auto", "ask" };          /* drop
  * what every export and state/config of then say, still read as such */
 static const char *const wake_sounds[3] = { "off", "on", "auto" };
 static const char *const timer_sounds[4] = { "timer", "alarm", "beep", "custom" };    /* TIMER_SOUND_* */
+static const char *const saver_kinds[3] = { "none", "clock", "data_storm" };   /* screen_saver_kind() */
 static const char *const music_pages[3] = { "off", "face", "home" };    /* screen_music_page(): src/ui MP_OFF, MP_FACE, MP_HOME */
 /* the aligner's languages first (tools/wakealign/build.sh; main.c speech_locale), then those it has no model for yet,
  * which it leaves out (the zone's, else the word's own, as before they were listed; issue #176): the screen's date
@@ -237,7 +240,7 @@ static int colour_actual(void)
 
 /* ---------------------------------------------------------------- the table */
 
-enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
+enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_SAVER, SCR_FACE, MUSIC_PLAYER, OTO_PROFILE, WEB_TRUST, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
           WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_RECONNECT, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
@@ -319,6 +322,19 @@ static const struct setting table[NSET] = {
     [SCREEN_TIMERS] = { "screen_timers", "Timers on screen", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
     /* screen.c, the UI's face.c: a screen saver, the time and date across the screen where it went dark */
     [SCR_CLOCK]   = { "screen_clock", "Clock when idle", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* screen.c, the UI's face.c: requests, calls and timers bring the face (on), or leave the dashboard or music page in
+     * front with the band showing them (off); a switch in Home Assistant too (proto_esphome.c KEY_SCR_FACE) */
+    /* screen.c: what shows where the screen would go idle: nothing, the clock (Clock when idle), Data Storm with its
+     * clock (the dashboard's); Clock when idle follows it */
+    [SCR_SAVER]   = { "screen_saver", "Screen saver", "Lights", NULL, S_CHOICE, 0, 0, 1, 0 },
+    [SCR_FACE]    = { "screen_face", "Face for requests", "Lights", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* musicsrc.h: who the screen's music page and the drawer's Music button talk to: Music Assistant, or a Home
+     * Assistant media player the dashboard names (dash.conf "media"/"player" lines); stored by its value */
+    [MUSIC_PLAYER] = { "music_player", "Music player", "Music", NULL, S_CHOICE, 0, 0, 1, 0 },
+    [OTO_PROFILE] = { "otogakure_profile", "Otogakure profile", "Music", NULL, S_CHOICE, 0, 0, 1, 0 },
+    /* web.c: browsers on the Echo's own network let in without the button (the Home Assistant "Visit" link straight
+     * to the page).  Off by default; not exported (each Echo's owner decides it there); no entity */
+    [WEB_TRUST]   = { "web_trust_lan", "Trusted network", "System", NULL, S_BOOL, 0, 1, 0, 0 },
     /* the screen's timeout in place of stock's 5 min (mic off and Do not disturb: 1 min at most); 0 never: ring_band.c
      * sets it, or with the clock on over our own screen, the UI counts it */
     [SCR_SLEEP]   = { "screen_sleep_minutes", "Screen sleeps after", "Lights", "min", S_INT, 0, 120, 1, 0 },
@@ -502,6 +518,11 @@ static int present(enum id i)
     case SCREEN_HOLD: return screen_words_hold(-1) >= 0;
     case SCREEN_TIMERS: return screen_timers_on(-1) >= 0;
     case SCR_CLOCK: return screen_clock(-1) >= 0;
+    case SCR_FACE: return screen_face(-1) >= 0;
+    case SCR_SAVER: return screen_saver_kind(-1) >= 0;
+    case MUSIC_PLAYER: return screen_ui();
+    case OTO_PROFILE: { const char *const *n; return screen_ui() && musicsrc_oto_have() && musicsrc_oto_profiles(&n) > 0; }
+    case WEB_TRUST: return 1;
     case SCR_SLEEP: return screen_sleep_min(-1) >= 0;
     case SCR_MOTION_KEEP: return screen_motion_keep(-1) >= 0 && wifimotion_present();
     case SCR_MOTION_WAKE: return screen_motion_wake(-1) >= 0 && wifimotion_present();
@@ -517,11 +538,12 @@ static int ids[NSET], nids = -1;
 static void index_table(void)
 {
     /* Root's backlight helper starts beside hassmic: a service discovered after the first page read still appears. */
-    static int colour_present = -1;
-    int colour = present(SCR_COLOUR);
-    if (nids < 0 || colour != colour_present) {
-        colour_present = colour; nids = 0;
-        for (int i = 0; i < NSET; i++) if (i == SCR_COLOUR ? colour : present(i)) ids[nids++] = i;
+    /* Otogakure profile: there once Otogakure is connected and named its profiles, gone when it is disconnected */
+    static int colour_present = -1, oto_present = -1;
+    int colour = present(SCR_COLOUR), oto = present(OTO_PROFILE);
+    if (nids < 0 || colour != colour_present || oto != oto_present) {
+        colour_present = colour; oto_present = oto; nids = 0;
+        for (int i = 0; i < NSET; i++) if (i == SCR_COLOUR ? colour : i == OTO_PROFILE ? oto : present(i)) ids[nids++] = i;
     }
 }
 int settings_count(void) { index_table(); return nids; }
@@ -559,6 +581,9 @@ int settings_choices(const struct setting *s, const char *const **names)
     case SPEECH_LANG: *names = speech_langs; return SPEECH_LANGS;
     case DROPIN_ANSWER: *names = dropin_answers; return 2;
     case MUSIC_PAGE: *names = music_pages; return 3;
+    case MUSIC_PLAYER: return musicsrc_choices(names);
+    case OTO_PROFILE: return musicsrc_oto_profiles(names);
+    case SCR_SAVER: *names = saver_kinds; return 3;
     case TIMER_SOUND: *names = timer_sounds; return 4;
     case END_REQ: *names = micend_names; return MICEND_MODES;
     case ULTRASOUND_RANGE: case ULTRASOUND_SENS: *names = ultrasound_level_values; return ULTRASOUND_LEVELS;
@@ -676,6 +701,11 @@ int settings_get(const struct setting *s)
     case SCREEN_HOLD: return screen_words_hold(-1);
     case SCREEN_TIMERS: return screen_timers_on(-1);
     case SCR_CLOCK: return screen_clock(-1);
+    case SCR_FACE: return screen_face(-1);
+    case SCR_SAVER: return screen_saver_kind(-1);
+    case MUSIC_PLAYER: { const char *const *n; int k = musicsrc_choices(&n); for (int i = 0; i < k; i++) if (!strcmp(n[i], musicsrc_player())) return i; return 0; }
+    case OTO_PROFILE: { const char *const *n; int k = musicsrc_oto_profiles(&n); for (int i = 0; i < k; i++) if (!strcmp(n[i], musicsrc_oto_profile())) return i; return 0; }
+    case WEB_TRUST: return web_trust_lan(-1);
     case SCR_SLEEP: return screen_sleep_min(-1);
     case SCR_MOTION_KEEP: return screen_motion_keep(-1);
     case SCR_MOTION_WAKE: return screen_motion_wake(-1);
@@ -789,6 +819,11 @@ static void put(enum id i, int v)
     case SCREEN_HOLD: screen_words_hold(v); break;
     case SCREEN_TIMERS: screen_timers_on(v); break;
     case SCR_CLOCK: screen_clock(v); break;
+    case SCR_FACE: screen_face(v); break;
+    case SCR_SAVER: screen_saver_kind(v); break;
+    case MUSIC_PLAYER: { const char *const *n; int k = musicsrc_choices(&n); if (v >= 0 && v < k) musicsrc_set(n[v]); } break;
+    case OTO_PROFILE: { const char *const *n; int k = musicsrc_oto_profiles(&n); if (v >= 0 && v < k) musicsrc_oto_set_profile(n[v]); } break;
+    case WEB_TRUST: web_trust_lan(v); break;
     case SCR_SLEEP: screen_sleep_min(v); break;
     case SCR_MOTION_KEEP: screen_motion_keep(v); break;
     case SCR_MOTION_WAKE: screen_motion_wake(v); break;

@@ -1,20 +1,76 @@
-# Music Assistant on the Echo Show
+# Music on the Echo Show
 
-The Echo Show's music page: what plays, the queue, Music Assistant's library and search, the speakers it plays
-together with, and a party's QR code. How the music page comes up by itself, and how to make it the home screen,
-is on [Echo Show](Echo-Show.md#music-on-the-screen).
+The Echo Show's music page: what plays, the queue, the library and search, the speakers it plays together with, and
+a party's QR code. It can show Music Assistant, any Home Assistant media player, or Otogakure (your NAS's music on
+your Sonos): see [Choosing the music player](#choosing-the-music-player). How the music page comes up by itself, and
+how to make it the home screen, is on [Echo Show](Echo-Show.md#music-on-the-screen).
 
 > [!TIP]
 > **The short version.** Playing needs nothing to set up. For the queue, library, search and speakers, make a
 > long-lived token in Music Assistant (your profile, **Long-lived tokens**, **Create**) and paste it on the Echo's
 > settings page: **Music & Bluetooth › Music Assistant › Music Assistant on the screen › Connect…**.
 
+- [Choosing the music player](#choosing-the-music-player)
+- [A Home Assistant media player](#a-home-assistant-media-player)
+- [Otogakure](#otogakure)
 - [The music page](#the-music-page)
 - [Speakers](#speakers)
 - [Party](#party)
 - [Connecting Music Assistant](#connecting-music-assistant)
 - [Showing only some speakers](#showing-only-some-speakers)
 - [When something goes wrong](#when-something-goes-wrong)
+
+## Choosing the music player
+
+**Screen › Music player** (on the settings page, or the [settings on the Echo itself](Echo-Show.md#settings-on-the-echo-itself))
+picks what the music page, the menu's **Music** button and the line of what plays talk to:
+
+| Choice | What the music page shows | Tabs |
+|---|---|---|
+| **Music Assistant** (default) | Music Assistant's player on this Echo: its library, search, queue and speakers (the rest of this page) | Playing, Queue, Library, Search, Speakers (and Party) |
+| **Home Assistant: <player>** | A Home Assistant media player your [dashboard](Dashboard.md) names (a `media` line): what plays on it, its controls, and its favourites as the library | Playing, Library |
+| **Otogakure – <room>** | [Otogakure](#otogakure) playing in that Sonos room: what plays, its queue, your albums, artists and playlists, and search | Playing, Queue, Library, Search |
+
+The page shows only the tabs the player has, and names the player at the top of the Playing tab. Developers can add
+another player: see [music-sources.md](../music-sources.md).
+
+## A Home Assistant media player
+
+Any player Home Assistant has an integration for (Sonos, Cast, Spotify Connect, a TV), through that integration:
+
+- **Playing**: title, artist, album, cover, position, volume, shuffle and repeat, as Home Assistant has them. Only the
+  buttons the player takes are shown.
+- **Library**: the player's favourites (its source list: a Sonos's favourites, radio stations included). A tap plays
+  one.
+- It needs **Allow the device to perform Home Assistant actions** ticked for this Echo in Home Assistant, and the
+  dashboard's `ha` line for the cover.
+
+## Otogakure
+
+[Otogakure](https://github.com/f3bandit/unraid-otogakure) plays the music on your Unraid NAS on your Sonos speakers.
+With it as the music player:
+
+| Tab | What it has |
+|---|---|
+| **Playing** | What plays in the room: cover, title, artist, album, position (drag to move), shuffle, previous, play/pause, next, repeat, volume. A change on the speaker (from Otogakure's page, the Sonos, a voice request) shows within a moment. |
+| **Queue** | The room's queue, the one playing marked. Tap a song to play from there; long press to remove it; **Clear**. |
+| **Library** | **Albums**, **Artists**, **Playlists**. An album or playlist opens its songs, an artist its albums. Tap to play; long press for **Play next**, **Add to queue**, or **Start radio** (shuffled). |
+| **Search** | Artists, albums and songs, as Otogakure finds them. |
+
+**Connecting it**, once:
+
+1. On Unraid, open **Settings › Otogakure** and make an **API token** (none is needed if Otogakure's page has no
+   password).
+2. On the Echo's settings page, **Music & Bluetooth › Otogakure › Connect…**: Otogakure's address (the
+   `https://…myunraid.net:8383` one its page opens at) and the token. The token is sealed for this Echo, kept on it,
+   never shown again, and only ever sent to that address. If the dashboard has a link to Otogakure, its address is
+   filled in already.
+3. Its Sonos rooms now show under **Screen › Music player** as **Otogakure – <room>**. Choose this Echo's room.
+4. With profiles on Otogakure (a folder of music each), **Music & Bluetooth › Otogakure › Otogakure profile** picks
+   whose albums, artists, playlists and search this Echo shows. The first profile until you choose.
+
+The Otogakure card says how it's doing: **Connected** (with its rooms and profiles), **Token refused** (make a new
+token on Unraid), or **Not reachable** (and why).
 
 ## The music page
 
@@ -132,3 +188,19 @@ the row. Press **Change…** and give the right address.
 
 A speaker without a circle cannot play together with this Echo: Music Assistant says so. Speakers you do not see at
 all are hidden from the token's user ([Showing only some speakers](#showing-only-some-speakers)).
+
+### Otogakure: "Not reachable"
+
+The Echo can't reach Otogakure's address: the NAS is off, Otogakure isn't running, or the address is wrong. Use the
+address Otogakure's own page opens at. An `https://…myunraid.net` name needs the Echo to look the name up, as your
+browser does.
+
+### Otogakure: "Token refused"
+
+The token was deleted or changed on Unraid. Make a new one (**Settings › Otogakure**) and give it with
+**Change…** on the Otogakure card.
+
+### Otogakure's rooms are missing from Music player
+
+They appear once Otogakure has answered. Check the Otogakure card says **Connected**. A room added to your Sonos
+later shows within 10 minutes while Otogakure is the music player, or at once after **Change…** › **Save**.

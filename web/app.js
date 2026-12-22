@@ -218,9 +218,9 @@ const PAGES = [
 ];
 const BRIGHTNESS = ['screen_brightness_auto', 'screen_brightness', 'screen_brightness_adjust', 'screen_adaptive_colour'];      // the Show's backlight, and its colour where Fire OS has that
 const WORDS = ['screen_text', 'screen_text_seconds', 'screen_timers'];            // the screen UI's words.c
-const IDLE = ['screen_sleep_minutes', 'screen_clock', 'screen_motion_keep', 'screen_motion_wake'];   // the screen's timeout, the clock in place of dark, Wi-Fi motion
+const IDLE = ['screen_sleep_minutes', 'screen_saver', 'screen_motion_keep', 'screen_motion_wake'];   // the screen's timeout, the clock in place of dark, Wi-Fi motion
 const MOVED = { plugins: 'plugins', plugins_community: 'plugins', light_band: 'screen', music_on_screen: 'screen', screen_brightness_auto: 'screen', screen_brightness: 'screen', screen_brightness_adjust: 'screen', screen_adaptive_colour: 'screen',
-  screen_text: 'screen', screen_text_seconds: 'screen', screen_timers: 'screen', screen_clock: 'screen', screen_sleep_minutes: 'screen', screen_motion_keep: 'screen', screen_motion_wake: 'screen',
+  screen_text: 'screen', screen_text_seconds: 'screen', screen_timers: 'screen', screen_clock: 'screen', screen_saver: 'screen', screen_face: 'screen', music_player: 'screen', screen_sleep_minutes: 'screen', screen_motion_keep: 'screen', screen_motion_wake: 'screen',
   arbitration: 'echos', bluetooth_audio: 'media', bluetooth_speaker: 'media', wake_sound_removal: 'voice',
   ring_live: 'lights' };
 // The cards of a settings page: [title, settings...].  A setting not named here (a new one, or a model's own) comes
@@ -273,7 +273,12 @@ const HELP = {
   ring_rotation: { ha: true, help: 'Where the light ring\'s fill starts. Home Assistant\'s "Light ring fill" lights that share of the ring in the light\'s colour, for a timer\'s or a washing machine\'s progress or a battery; it fills the way the volume does, from where the volume starts. Turn the start by this many LEDs, so it starts where you want it to for how the Echo stands. Only where the Echo has room for each LED\'s own animations (Home Assistant then lists "Light ring fill"). Default 0.' },
   screen_text: { help: 'What you said and the assistant\'s reply in large letters over the screen, above the band: your words smaller and grey, the reply white beside a cyan bar, both as large as they fit (a very long reply is cut at the end of the screen). They show over the face, the music and any app, Kiosk Satellite too, but not over the menu pulled down from the top. They appear as speech-to-text and the reply come in, stay while the Echo answers and for 8 seconds after, then fade; the next request takes them away at once. The screen behind them is darkened, so they stay readable over whatever it shows. A tap takes them away, over an app too (the app gets none of those touches while they show). With Wyoming only your words are shown (it tells no reply text). Off by default: what people say appears only where someone wants it to.' },
   screen_text_seconds: { help: 'How long what you said and the reply stay on the screen once the Echo is idle again, in seconds. 0 keeps them until the next request (or a timer that rings). Default 8.' },
-  screen_clock: { help: 'A screen saver: where the screen would go dark (after Screen sleeps after, or 1 minute with the mic off or in Do not disturb), it shows the time across the whole screen instead, with the date under it. Until then the face shows as always. Mic off and Do not disturb get a line under the clock saying so; music playing shows its bar. A touch on the clock brings the face back (that touch does nothing else), and the timeout starts again; so does anything the Echo does: a request, a timer, a Drop In, the volume, music starting. Uses Home Assistant\'s time zone, 12-hour where the face\'s clock is. Only in place of the face: with an app or the music page in front, the screen goes dark as before. Off by default. Brightness follows the Brightness card: Adaptive brightness dims it at night.' },
+  screen_clock: { when: () => false, help: 'A screen saver: where the screen would go dark (after Screen sleeps after, or 1 minute with the mic off or in Do not disturb), it shows the time across the whole screen instead, with the date under it. Until then the face shows as always. Mic off and Do not disturb get a line under the clock saying so; music playing shows its bar. A touch on the clock brings the face back (that touch does nothing else), and the timeout starts again; so does anything the Echo does: a request, a timer, a Drop In, the volume, music starting. Uses Home Assistant\'s time zone, 12-hour where the face\'s clock is. Only in place of the face: with an app or the music page in front, the screen goes dark as before. Off by default. Brightness follows the Brightness card: Adaptive brightness dims it at night.' },
+  web_trust_lan: { help: 'Browsers on this Echo\'s own network (the same addresses as the Echo\'s, the last number aside) go straight to this page, with no button press on the Echo: Home Assistant\'s Visit link opens it at once. Each such browser is still listed under Approved browsers (marked "trusted network") and can be removed there. On by default, so the link from anywhere in the house just opens it. Off: every new browser needs the button press on the Echo again; turn it off where guests share your network, since with it on anyone on your network can change this Echo\'s settings. Not copied by Compare & copy or an export: each Echo\'s owner decides it there.' },
+  screen_saver: { help: 'What the screen shows once nothing has happened for a while. None: it goes dark after Screen sleeps after. Clock: the time and date across the screen (what Clock when idle was), until it is touched. Data Storm: the dashboard\'s screen saver, Data Storm with its clock, after the time the dashboard sets (a minute by default), then dark after Screen sleeps after; with the dashboard as the Home app only. Data Storm by default, or the clock where Clock when idle was on.' },
+  music_player: { help: 'Who the screen\'s music page, the drawer\'s Music button and its now-playing bar talk to. Music Assistant (its own player on this Echo, with its library, search, queue and speakers); a Home Assistant media player: any one your dashboard names (a "media" or "player" line in dash.conf), such as your Sonos, played through Home Assistant\'s own integration for it, with its favourites as the library (it needs Allow the device to perform Home Assistant actions ticked for this Echo in Home Assistant); or Otogakure, your NAS music on a Sonos room, with its queue, albums, artists, playlists and search, once it is connected on the Music & Bluetooth page. Music Assistant by default.' },
+  otogakure_profile: { help: 'Whose music the library and search show, where Otogakure has profiles (a folder of music each). What plays shows whoever started it. The first profile until you choose.' },
+  screen_face: { help: 'With the dashboard or the music page as the Home app: on, a request, a call or a ringing timer brings the face, and the page comes back 15 s after. Off, the page stays in front and the light band along the bottom shows them instead: listening and thinking as always, and the reply as a level meter that moves with the voice. A ringing timer\'s Stop and a call\'s Answer, Decline or End show as a banner along the bottom of the page. With the face as the Home app it shows anyway. Also a switch in Home Assistant (Face for requests). On by default.' },
   screen_sleep_minutes: { help: 'How long the screen stays on after the last thing happened (a request, a touch, the volume, a timer), in minutes; then it goes dark, or shows the clock with Clock when idle on. 0: it never does either, the face stays. With the mic off or in Do not disturb it is 1 minute at most, as on a stock Echo Show; 0 keeps the screen on then too. Running timers on the screen keep it on whatever this says. Default 5, as stock.' },
   screen_motion_keep: { when: () => !!settingValue('wifi_motion'), tag: 'Experimental', help: 'Wi-Fi motion (Features) counts as something happening: while it sees motion, Screen sleeps after does not run out, so the screen goes dark, or shows the clock, only once nobody has moved for that long (plus the 30 s the sensor itself stays on after the last movement). Over an app too. Motion that starts while the clock shows leaves it there (Motion wakes the screen ends it); from a touch on, it holds the face. Wi-Fi motion sees movement between the Echo and your router, through walls as well, so someone in the next room can keep it on. Not in Do not disturb: the screen sleeps after its minute then as always. Off by default; shown while Wi-Fi motion is on.' },
   screen_motion_wake: { when: () => !!settingValue('wifi_motion'), tag: 'Experimental', help: 'A dark screen comes on when Wi-Fi motion (Features) starts seeing motion, with whatever was on it, as a touch would; with Clock when idle on, the clock gives way to the face. With Motion keeps the screen on as well, it then stays on while the motion lasts; without, for Screen sleeps after. A screen put out with Screen off in the drawer stays dark until it is touched or the Echo wakes it itself (a request, a timer); after an update, a restart of the Echo\'s software or of its screen\'s program it no longer knows, and motion wakes it again. Not in Do not disturb, so the night stays dark. Off by default; shown while Wi-Fi motion is on.' },
@@ -529,6 +534,11 @@ const SUB = {
   screen_text_seconds: 'How long the words stay after the reply; 0: until the next request',
   screen_timers: 'Running timers counted down, a ringing one in orange',
   screen_clock: 'The time and date in place of a dark screen',
+  screen_saver: 'What shows where the screen would go idle',
+  screen_face: 'The face for requests, calls and timers, or the page stays',
+  web_trust_lan: 'Browsers on your network open this page without the button',
+  music_player: 'What the music page and the drawer\'s Music button play on',
+  otogakure_profile: 'Whose music the library and search show',
   screen_sleep_minutes: 'Minutes until it goes dark or shows the clock; 0: never',
   screen_motion_keep: 'Idle only once nobody moved for that long',
   screen_motion_wake: 'The screen comes on when someone moves',
@@ -601,6 +611,7 @@ const CHOICE_NAMES = {
   speech_language: { auto: 'Automatic', de: 'German', en: 'English', fr: 'French', es: 'Spanish', ja: 'Japanese', it: 'Italian',
     pt: 'Portuguese', nl: 'Dutch', sv: 'Swedish', da: 'Danish', nb: 'Norwegian', fi: 'Finnish', pl: 'Polish', ro: 'Romanian' },
   arbitration_mode: { hassmic: 'Echo network', kiosk: 'Kiosk Satellite' },
+  screen_saver: { none: 'None', clock: 'Clock', data_storm: 'Data Storm' },
   ultrasound_motion_range: { low: 'Low', medium: 'Medium', high: 'High' },
   ultrasound_motion_sensitivity: { low: 'Low', medium: 'Medium', high: 'High' },
   noise_reduction: { off: 'Off', low: 'Low', medium: 'Medium', high: 'High' },
@@ -617,6 +628,9 @@ const CHOICE_NAMES = {
   bluetooth_announcement_language: { en: 'English', de: 'Deutsch', fr: 'Français', es: 'Español', it: 'Italiano', pt: 'Português', nl: 'Nederlands',
     sv: 'Svenska', da: 'Dansk', nb: 'Norsk', fi: 'Suomi', pl: 'Polski', ro: 'Română' },
 };
+// the music player's choices are made on the Echo (its rooms, the dashboard's players): named by what they are
+CHOICE_NAMES.music_player = new Proxy({ music_assistant: 'Music Assistant' }, { get: (o, k) => typeof k !== 'string' ? undefined : o[k]
+  || (k.startsWith('otogakure:') ? `Otogakure – ${k.slice(10)}` : k.startsWith('media_player.') ? `Home Assistant: ${k.slice(13)}` : undefined) });
 const settingValueIndex = (name) => { const s = state.settings.find((x) => x.name === name); return s ? s.value : -1; };
 const settingValue = (name) => { const s = state.settings.find((x) => x.name === name); return s ? (s.type === 'choice' ? s.choices[s.value] : s.value) : undefined; };
 const label = (s) => { const t = s.label.replace(/ \(experimental\)$/, '').replace(/^Equalizer /, '').replace(' with other Echos', ''); return t[0].toUpperCase() + t.slice(1); };
@@ -662,7 +676,11 @@ async function start() {
   // no answer at all, which fetch calls a TypeError ("Failed to fetch").  It answers again within seconds
   for (let i = 0; ; i++) {
     try { await load(); return; } catch (e) {
-      if (e.message === 'login') { showLogin(); return; }
+      if (e.message === 'login') {
+        // Trusted network (web.c web_trust_lan): a browser on the Echo's own network is let in at its first login
+        if (hello.trust_lan && await echo.login().catch(() => 'refused') === 'approved') continue;
+        showLogin(); return;
+      }
       if (state || !(e instanceof TypeError) || i >= 15) { toast('Error: ' + e.message); return; }   // state: it answered
       await new Promise((r) => setTimeout(r, 1000));
     }
@@ -1252,7 +1270,9 @@ function control(s, prefix = 's-') {
                table.querySelectorAll('td[data-col]').forEach((td) => td.classList.toggle('on', +td.dataset.col === x.value));
              } };
   }
-  if (s.choices.length <= 4) {
+  // a list, whatever its length: choices that come from elsewhere (players, rooms, profiles) and read best as one
+  const LISTED = ['music_player', 'otogakure_profile'];
+  if (s.choices.length <= 4 && !LISTED.includes(s.name)) {
     const { before, unavailable } = HELP[s.name] || {};          // a dialog (or a file to pick) first; one this Echo lacks greyed out
     const btns = s.choices.map((c) => h('button', { type: 'button', onclick: async () => { if (!before || await before(c)) set(s.name, c); } }, act(names[c] || c)));
     return { el: h('div', { class: 'seg', role: 'group', 'aria-label': s.label }, btns),
@@ -1269,16 +1289,31 @@ function haBadge() { return h('span', { class: 'badge ha', title: 'Also in Home 
 const haMark = () => h('span', { class: 'ha-mark', title: 'Also in Home Assistant', role: 'img', 'aria-label': 'Also in Home Assistant' }, icon('ha'));
 
 // A setting's long words, behind the ⓘ beside its name, under the whole row; what is open stays open over rebuilds
-const moreOpen = new Set();
+
+// The (i) beside a setting: its help floats over the page (hover shows it, a tap or click keeps it up till the next tap
+// or a tap elsewhere), so opening it moves nothing on the page.  Kept to the window: it opens leftward near the right edge
+let popOpen = null;
 function moreOf(key, ...kids) {
-  const panel = h('div', { class: 'row-more' + (moreOpen.has(key) ? '' : ' hidden') }, kids);
-  const btn = h('button', { type: 'button', class: 'more-btn', title: 'What this does', 'aria-label': 'What this does', 'aria-expanded': String(moreOpen.has(key)), onclick: () => {
-    const open = panel.classList.toggle('hidden') === false;
-    if (open) moreOpen.add(key); else moreOpen.delete(key);
+  const panel = h('div', { class: 'row-more pop', role: 'tooltip' }, kids);
+  const place = () => {
+    panel.style.left = '0px';
+    const r = panel.getBoundingClientRect(), over = r.right - (window.innerWidth - 12);
+    if (over > 0) panel.style.left = -Math.min(over, r.left - 12) + 'px';
+  };
+  const set = (open) => {
+    wrap.classList.toggle('pinned', open);
     btn.setAttribute('aria-expanded', String(open));
-  } }, icon('info'));
-  return { btn, panel };
+    if (open) { if (popOpen && popOpen !== set) popOpen(false); popOpen = set; place(); } else if (popOpen === set) popOpen = null;
+  };
+  const btn = h('button', { type: 'button', class: 'more-btn', 'aria-label': 'What this does', 'aria-expanded': 'false',
+    onclick: (e) => { e.stopPropagation(); set(!wrap.classList.contains('pinned')); } }, icon('info'));
+  const wrap = h('span', { class: 'more-wrap', onmouseenter: place }, btn, panel);
+  panel.addEventListener('click', (e) => e.stopPropagation());
+
+  return { btn: wrap, panel: null };
 }
+document.addEventListener('click', () => { if (popOpen) popOpen(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && popOpen) popOpen(false); });
 
 // Every row the same: name, one line, control.  A switch stays beside them; a slider or a choice goes under them, or in
 // a column of its own where the card is wide: one way per card, so the eye finds every control where the last one was
@@ -1427,10 +1462,13 @@ const PAGE_BUILD = {
   media: (el, list) => {
     const parent = (k) => (HELP[k.name] || {}).parent, plain = list.filter((x) => !x.feature && !parent(x));
     const own = ['bluetooth_note_name', 'bluetooth_reconnect'];       // cards of their own, below
-    const music = plain.filter((x) => x.group === 'Music'), bt = plain.filter((x) => x.group !== 'Music' && !own.includes(x.name));
+    const otoSet = plain.filter((x) => x.name === 'otogakure_profile');          // in Otogakure's card, below
+    const music = plain.filter((x) => x.group === 'Music' && !otoSet.includes(x)), bt = plain.filter((x) => x.group !== 'Music' && !own.includes(x.name));
     const btName = plain.find((x) => x.name === 'bluetooth_note_name'), btBack = plain.find((x) => x.name === 'bluetooth_reconnect');
     const api = state.mass ? h('div', { id: 'mass' }, massRow()) : null;     // models with a screen: its music pages
-    el.append(flow([music.length || api ? titled('Music Assistant', api, music.map(settingRow)) : null, bt.length ? titled('Announcements', bt.map(settingRow)) : null,
+    const oto = state.otogakure ? h('div', { id: 'otogakure' }, otoRow()) : null;
+    el.append(flow([music.length || api ? titled('Music Assistant', api, music.map(settingRow)) : null,
+      oto ? titled('Otogakure', oto, otoSet.map(settingRow)) : null, bt.length ? titled('Announcements', bt.map(settingRow)) : null,
       btBack ? titled('Connections', settingRow(btBack)) : null,
       btName ? titled('Bluetooth discovery', settingRow(btName)) : null,
       ...list.filter((x) => x.feature).map((s) => featureCard(s, list.filter((k) => parent(k) === s.name)))].filter(Boolean)));
@@ -1623,6 +1661,7 @@ const FINDABLE = [
   ['Clock', 'system', 'clock', 'time date 1970 ntp set certificate'],
   ['Time server', 'system', 'time-server', 'ntp sntp clock time server pool.ntp.org router'],
   ['Music Assistant on the screen', 'media', 'mass', 'token library browse queue speakers groups api', () => !!state.mass],
+  ['Otogakure', 'media', 'otogakure', 'otogakure sonos nas unraid music player token connect', () => !!state.otogakure],
   ['Home app', 'screen', 'home-app', 'kiosk satellite face launcher start screen'],
   ['Settings file', 'system', 'settings-file', 'export import backup preset'],
   ['Log', 'system', 'log', 'boot.log troubleshooting bug report'],
@@ -1764,7 +1803,7 @@ function render() {
   if (fresh) { built = sig; build(); }
   for (const s of state.settings) { const c = controls.get(s.name); if (c) c.update(s); }
   for (const q of quick) { const s = state.settings.find((x) => x.name === q.name); if (s) q.update(s); }
-  renderTop(); renderAttention(); renderNetwork(); renderDevices(); renderSystem(); renderWake(); renderSounds(); if (massCtl) massCtl.paint(); if (homeCtl) homeCtl.paint();
+  renderTop(); renderAttention(); renderNetwork(); renderDevices(); renderSystem(); renderWake(); renderSounds(); if (massCtl) massCtl.paint(); if (otoCtl) otoCtl.paint(); if (homeCtl) homeCtl.paint();
   if (fresh) route();                   // after the controls: cards are placed by their height, with what is hidden hidden
 }
 
@@ -3504,7 +3543,7 @@ function infoRow(title, sub, help, ctl, extra, val) {
 
 // ---------------------------------------------------------------- Music Assistant's API (mass.c: the screen's music pages)
 
-let massCtl = null, homeCtl = null;
+let massCtl = null, homeCtl = null, otoCtl = null;
 
 // What the screen shows when nothing else does (screen.c): Kiosk Satellite until another is picked, the face, or any app
 // installed (Android's own are left out: the firmware's Music, Downloads and Settings were never meant for this)
@@ -3520,7 +3559,7 @@ function homeRow() {
     const ksLabel = sc.kiosk ? ((sc.apps.find((a) => a.pkg === sc.kiosk) || {}).label || 'Kiosk Satellite') : '';
     const mine = sc.apps.filter((a) => !a.system && a.pkg !== sc.kiosk);
     const v = sc.home === null ? '-' : sc.home;
-    const opts = [['-', ksLabel ? `${ksLabel} (default)` : 'The face (default)'], ['', 'The face'], ['@music', 'The music page'],
+    const opts = [['-', ksLabel ? `${ksLabel} (default)` : 'The face (default)'], ['', 'The face'], ['@music', 'The music page'], ['@dash', 'The dashboard'],
       ...(ksLabel ? [[sc.kiosk, ksLabel]] : []), ...mine.map((a) => [a.pkg, a.label])];
     if (v && v !== '-' && !opts.some(([p]) => p === v)) opts.push([v, `${v} (not installed)`]);
     const sig = JSON.stringify(opts);
@@ -3532,7 +3571,7 @@ function homeRow() {
   homeCtl.paint();
   return h('div', { class: 'row val' },
     h('div', { class: 'row-t' }, h('div', { class: 'row-label' }, h('label', { for: 'home-sel' }, 'Home app')),
-      h('p', { class: 'help' }, 'What the screen shows at start and goes back to when an app ends. The face and the music page are hassmic\'s own: on the music page the face still comes for requests, timers and calls, and gives way to the page again 15 s after.')),
+      h('p', { class: 'help' }, 'What the screen shows at start and goes back to when an app ends. The face and the music page are hassmic\'s own: on the music page and the dashboard the face comes for requests, timers and calls and gives way to the page again 15 s after, unless Face for requests is off.')),
     h('div', { class: 'ctl' }, sel));
 }
 
@@ -3594,6 +3633,59 @@ function massDialog() {
       h('p', { class: 'help' }, 'The token goes only there. An IP address is surer than a name: a name (a .local one above all) goes to whoever answers to it on the network.')));
   m.foot.append(h('button', { onclick: () => m.dlg.close() }, 'Cancel'), go);
   m.show(); tok.focus();
+}
+
+// Otogakure (musicsrc_oto.c): f3bandit's NAS music player for Sonos speakers, as the music page's player
+const OTO_STATE = { off: 'Not connected', connecting: 'Connecting…', up: 'Connected', auth: 'Token refused', error: 'Not reachable' };
+
+function otoRow() {
+  const now = h('div', { class: 'row-val' }), btns = h('span', { class: 'btns' });
+  otoCtl = { paint: () => {
+    const o = state.otogakure; if (!o) return;
+    const what = !o.url ? 'Not connected' : OTO_STATE[o.state] || o.state;
+    const sub = o.state === 'auth' ? ['make an API token on Unraid\'s Otogakure page'] : [o.text, o.url];
+    now.replaceChildren(what, h('span', { class: 'row-val-sub' }, sub.filter(Boolean).join(' · ')));
+    btns.replaceChildren(...[h('button', { onclick: otoDialog }, icon('music'), o.url ? 'Change…' : 'Connect…'),
+      o.url ? h('button', { onclick: () => otoSend('-', '-') }, 'Disconnect') : null].filter(Boolean));
+  } };
+  otoCtl.paint();
+  return infoRow('Otogakure', 'Your NAS music on your Sonos, on the music page',
+    'Otogakure plays the music on your Unraid NAS on your Sonos speakers. Connected, its rooms show under Screen › Music player as "Otogakure – <room>": the music page and the menu\'s Music button then show what plays there, with the queue, your albums, artists and playlists, and search. Give the address its own page opens at (the https://…myunraid.net:8383 one) and an API token from Unraid: Settings, Otogakure, API token. The token is sent sealed for this Echo and kept on it; the page never shows it again, and it only ever goes to the address it was given with. Without a password on Otogakure\'s page no token is needed.',
+    btns, null, now);
+}
+
+async function otoSend(url, token) {
+  try {
+    const r = (await echo.call('POST', '/api/otogakure', (ctr) => {
+      const u = url === '-' ? '-' : hex(enc.encode(url));
+      if (token === '-' || token === '=') return `${u} ${token}`;
+      const t = enc.encode(token), b = new Uint8Array(Math.ceil((t.length + 1) / 64) * 64); b.set(t);   // padded: its length stays inside
+      return `${u} ${hex(seal(echo.k, ctr, b))}`;
+    })).json();
+    state.otogakure = r; if (otoCtl) otoCtl.paint();
+    toast(url === '-' ? 'Otogakure disconnected' : 'Saved: the Echo connects now');
+  } catch (e) { toast(errText(e)); }
+}
+
+function otoDialog() {
+  const m = modal('Connect Otogakure', 'otogakure'), o = state.otogakure || {};
+  const url = h('input', { id: 'oto-url', type: 'text', placeholder: 'https://…myunraid.net:8383', value: o.url || '', autocomplete: 'off', spellcheck: 'false' });
+  const tok = h('input', { id: 'oto-tok', type: 'password', placeholder: o.token ? 'Leave empty to keep the token it has (same address only)' : 'Otogakure\'s API token (none needed without a password)', spellcheck: 'false', autocomplete: 'off' });
+  const go = h('button', { class: 'primary', onclick: async () => {
+    const u = url.value.trim().replace(/\/+$/, ''), t = tok.value.trim();
+    if (!/^https?:\/\/[\x21-\x7e]+$/.test(u)) { toast('Give the address with http:// or https://'); url.focus(); return; }
+    if (t && !/^[\x21-\x7e]+$/.test(t)) { toast('That is not a token: no spaces or other characters'); return; }
+    if (t.length > 500) { toast('That token is longer than any Otogakure makes'); return; }
+    if (!t && o.token && u !== o.url) { toast('A new address takes the token again'); tok.focus(); return; }
+    go.disabled = true; await otoSend(u, t || (o.token ? '=' : '-')); m.dlg.close();
+  } }, 'Save');
+  m.body.append(
+    h('p', { class: 'help' }, 'The address Otogakure\'s own page opens at, and its API token: on Unraid, Settings, Otogakure, API token.'),
+    h('div', { class: 'field' }, h('label', { for: 'oto-url' }, 'Address'), url),
+    h('div', { class: 'field' }, h('label', { for: 'oto-tok' }, 'API token'), tok,
+      h('p', { class: 'help' }, 'The token goes only to that address.')));
+  m.foot.append(h('button', { onclick: () => m.dlg.close() }, 'Cancel'), go);
+  m.show(); url.focus();
 }
 
 // ---------------------------------------------------------------- Wi-Fi (wifi.c; root's scripts/device/wifi.sh scans and switches)

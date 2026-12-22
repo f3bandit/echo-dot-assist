@@ -64,6 +64,11 @@
 #include <unistd.h>
 #include "scene.h"
 #include "touch.h"
+#include "storm.h"
+#include "storm_gl.h"
+#include <dlfcn.h>
+#include <netdb.h>
+#include <sys/socket.h>
 
 #define LAYER      1999990000           /* under the band's 2000000000, over every window (type x 10000 + 1000) */
 #define BAND_LAYER 2000000000           /* above every window and ours; the boot animation sits at 2^30 */
@@ -83,7 +88,7 @@ static JavaVM *vm;
 
 static jclass c_rect, c_session, c_sc, c_surface, c_sm, c_pm_stub, c_amn, c_list, c_cn, c_intent, c_ipm_stub, c_plist,
               c_obj, c_am, c_res, c_bitmap, c_config, c_canvas, c_tpaint, c_typeface, c_textutils, c_truncate,
-              c_bfactory, c_im, c_keyevent, c_clock, c_dmg, c_wm_stub, c_scb;
+              c_bfactory, c_im, c_keyevent, c_clock, c_dmg, c_wm_stub, c_scb, c_tfb, c_uri;
 static jmethodID m_below, m_rect, m_sleep, m_wake, m_bmp_copy, m_session, m_sc_init, m_open, m_close, m_layer, m_pos, m_show, m_hide, m_alpha, m_surface, m_copy,
                  m_service, m_pm_as, m_interactive, m_amn_default, m_tasks, m_start, m_size, m_get, m_cn_pkg,
                  m_intent0, m_intent, m_cat, m_classname, m_package, m_flags, m_ipm_as, m_query, m_plist_get,
@@ -91,7 +96,8 @@ static jmethodID m_below, m_rect, m_sleep, m_wake, m_bmp_copy, m_session, m_sc_i
                  m_res_text, m_res_draw, m_dr_bounds, m_dr_draw, m_bmp_create, m_bmp_crop, m_bmp_scale, m_bmp_recycle,
                  m_bmp_w, m_bmp_h, m_canvas, m_drawtext, m_tpaint, m_textsize, m_settf, m_measure, m_metrics,
                  m_tf_create, m_ellipsize, m_decode, m_im_get, m_inject, m_key, m_uptime, m_dmg_get, m_dinfo,
-                 m_wm_as, m_overscan, m_scb_init, m_scb_name, m_scb_size, m_scb_format, m_scb_flags, m_scb_build, m_tasks1;
+                 m_wm_as, m_overscan, m_scb_init, m_scb_name, m_scb_size, m_scb_format, m_scb_flags, m_scb_build, m_tasks1,
+                 m_tfb_init, m_tfb_var, m_tfb_build, m_uri_parse, m_setdata;
 static jfieldID f_base, f_ri_ai, f_ri_label, f_ri_labelres, f_ri_icon, f_pi_pkg, f_pi_name, f_pi_label, f_pi_labelres,
                 f_pi_icon, f_ci_app, f_app_src, f_app_flags, f_fm_ascent, f_fm_descent, f_cfg_alpha8, f_cfg_argb, f_tf_default,
                 f_trunc_end, f_di_w, f_di_h, f_di_rot;
@@ -114,6 +120,7 @@ static const struct { jclass *v; const char *n; int from, to; } classes[] = {
     C(c_bitmap, "android/graphics/Bitmap"), C(c_config, "android/graphics/Bitmap$Config"),
     C(c_canvas, "android/graphics/Canvas"), C(c_tpaint, "android/text/TextPaint"), C(c_typeface, "android/graphics/Typeface"),
     C(c_textutils, "android/text/TextUtils"), C(c_truncate, "android/text/TextUtils$TruncateAt"),
+    CV(c_tfb, "android/graphics/Typeface$Builder", 26, 0), C(c_uri, "android/net/Uri"),
     C(c_bfactory, "android/graphics/BitmapFactory"), C(c_im, "android/hardware/input/InputManager"),
     C(c_keyevent, "android/view/KeyEvent"), C(c_clock, "android/os/SystemClock"),
     C(c_dmg, "android/hardware/display/DisplayManagerGlobal"), C(c_wm_stub, "android/view/IWindowManager$Stub"),
@@ -153,6 +160,8 @@ static const struct { jmethodID *v; const char *c, *n, *s; int st, from, to; } m
     J(m_classname, "android/content/Intent", "setClassName", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", 0),
     J(m_package, "android/content/Intent", "setPackage", "(Ljava/lang/String;)Landroid/content/Intent;", 0),
     J(m_flags, "android/content/Intent", "addFlags", "(I)Landroid/content/Intent;", 0),
+    J(m_setdata, "android/content/Intent", "setData", "(Landroid/net/Uri;)Landroid/content/Intent;", 0),
+    J(m_uri_parse, "android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", 1),
     J(m_ipm_as, "android/content/pm/IPackageManager$Stub", "asInterface", "(Landroid/os/IBinder;)Landroid/content/pm/IPackageManager;", 1),
     J(m_query, "android/content/pm/IPackageManager", "queryIntentActivities", "(Landroid/content/Intent;Ljava/lang/String;II)Landroid/content/pm/ParceledListSlice;", 0),
     J(m_plist_get, "android/content/pm/ParceledListSlice", "getList", "()Ljava/util/List;", 0),
@@ -182,6 +191,9 @@ static const struct { jmethodID *v; const char *c, *n, *s; int st, from, to; } m
     J(m_measure, "android/text/TextPaint", "measureText", "(Ljava/lang/String;)F", 0),
     J(m_metrics, "android/text/TextPaint", "getFontMetrics", "()Landroid/graphics/Paint$FontMetrics;", 0),
     J(m_tf_create, "android/graphics/Typeface", "create", "(Landroid/graphics/Typeface;I)Landroid/graphics/Typeface;", 1),
+    JV(m_tfb_init, "android/graphics/Typeface$Builder", "<init>", "(Ljava/lang/String;)V", 0, 26, 0),
+    JV(m_tfb_var, "android/graphics/Typeface$Builder", "setFontVariationSettings", "(Ljava/lang/String;)Landroid/graphics/Typeface$Builder;", 0, 26, 0),
+    JV(m_tfb_build, "android/graphics/Typeface$Builder", "build", "()Landroid/graphics/Typeface;", 0, 26, 0),
     J(m_ellipsize, "android/text/TextUtils", "ellipsize", "(Ljava/lang/CharSequence;Landroid/text/TextPaint;FLandroid/text/TextUtils$TruncateAt;)Ljava/lang/CharSequence;", 1),
     J(m_decode, "android/graphics/BitmapFactory", "decodeByteArray", "([BII)Landroid/graphics/Bitmap;", 1),
     J(m_im_get, "android/hardware/input/InputManager", "getInstance", "()Landroid/hardware/input/InputManager;", 1),
@@ -320,14 +332,48 @@ static int wake_pipe[2] = { -1, -1 };
 static struct ui_app *loaded_apps; static int loaded_n; static pthread_mutex_t apps_lock = PTHREAD_MUTEX_INITIALIZER;
 static int apps_busy;
 
+/* The dashboard's font (dash.c: "bold" 0x10 + a weight step, scene.h UI_FONT_LINE): Google Sans, the variable font Kiosk
+ * Satellite ships, from beside this library (as hassmic finds libhmui.so beside itself), at 400, 500, 600 or 700.  A
+ * line of px rows holds it at px / UI_FONT_LINE, the leading shared above and below (Flutter's, as Kiosk draws it).
+ * Before SDK 26 (no Typeface.Builder) or without the file: the system's typeface, regular or bold */
+static jobject dash_tf[4]; static int dash_tf_tried;
+static jobject dash_typeface(JNIEnv *env, int bold)
+{
+    if (!(bold & 0x10)) return NULL;
+    int k = (bold & 0xF) >= 7 ? 3 : (bold & 0xF) == 6 ? 2 : (bold & 0xF) == 5 ? 1 : 0;
+    if (!dash_tf_tried && c_tfb) {
+        dash_tf_tried = 1;
+        char path[512] = "/data/local/hassmic/GoogleSans.ttf"; Dl_info di;
+        if (dladdr((void *)dash_typeface, &di) && di.dli_fname) {
+            snprintf(path, sizeof path, "%s", di.dli_fname);
+            char *sl = strrchr(path, '/');
+            if (sl) snprintf(sl + 1, sizeof path - (size_t)(sl + 1 - path), "GoogleSans.ttf");
+        }
+        static const char *const w[4] = { "'wght' 400", "'wght' 500", "'wght' 600", "'wght' 700" };
+        for (int i = 0; i < 4 && !access(path, R_OK); i++) {
+            jstring jp = (*env)->NewStringUTF(env, path), jv = (*env)->NewStringUTF(env, w[i]);
+            jobject b = (*env)->NewObject(env, c_tfb, m_tfb_init, jp);
+            if (!failed(env, "Typeface.Builder") && b) (*env)->CallObjectMethod(env, b, m_tfb_var, jv);
+            jobject tf = !failed(env, "setFontVariationSettings") && b ? (*env)->CallObjectMethod(env, b, m_tfb_build) : NULL;
+            if (!failed(env, "Typeface.build") && tf) dash_tf[i] = (*env)->NewGlobalRef(env, tf);
+            (*env)->DeleteLocalRef(env, jp); (*env)->DeleteLocalRef(env, jv);
+            if (b) (*env)->DeleteLocalRef(env, b);
+            if (tf) (*env)->DeleteLocalRef(env, tf);
+        }
+        say("dashboard font: %s", dash_tf[0] ? path : "not found, the system's");
+    }
+    return dash_tf[k];
+}
+
 static int p_text(void *ctx, const char *s, int px, int bold, int maxw, struct ui_text *out)
 {
     (void)ctx; JNIEnv *env = ui_env; int rc = -1;
     if ((*env)->PushLocalFrame(env, 16)) return -1;
     jobject paint = (*env)->NewObject(env, c_tpaint, m_tpaint, 1 | 128);      /* ANTI_ALIAS | SUBPIXEL_TEXT */
     if (failed(env, "TextPaint")) goto out;
-    (*env)->CallVoidMethod(env, paint, m_textsize, (jfloat)(px * 0.8f));
-    (*env)->CallObjectMethod(env, paint, m_settf, typeface[bold ? 1 : 0]);
+    jobject dtf = dash_typeface(env, bold);
+    (*env)->CallVoidMethod(env, paint, m_textsize, (jfloat)(bold & 0x10 ? px / UI_FONT_LINE : px * 0.8f));
+    (*env)->CallObjectMethod(env, paint, m_settf, dtf ? dtf : typeface[(bold & 0x10 ? (bold & 0xF) >= 5 : bold) ? 1 : 0]);
     jstring js = jstr(env, s);
     jobject cut = (*env)->CallStaticObjectMethod(env, c_textutils, m_ellipsize, js, paint, (jfloat)maxw,
                                                  (*env)->GetStaticObjectField(env, c_truncate, f_trunc_end));
@@ -371,8 +417,9 @@ static int p_measure(void *ctx, const char *s, int px, int bold)
         if (!failed(env, "TextPaint") && p) paint = (*env)->NewGlobalRef(env, p);
     }
     if (paint && (px != p_px || bold != p_bold)) {
-        (*env)->CallVoidMethod(env, paint, m_textsize, (jfloat)(px * 0.8f));
-        (*env)->CallObjectMethod(env, paint, m_settf, typeface[bold ? 1 : 0]);
+        jobject dtf = dash_typeface(env, bold);
+        (*env)->CallVoidMethod(env, paint, m_textsize, (jfloat)(bold & 0x10 ? px / UI_FONT_LINE : px * 0.8f));
+        (*env)->CallObjectMethod(env, paint, m_settf, dtf ? dtf : typeface[(bold & 0x10 ? (bold & 0xF) >= 5 : bold) ? 1 : 0]);
         if (failed(env, "typeface")) p_px = -1; else { p_px = px; p_bold = bold; }
     }
     jstring js = paint && p_px == px ? jstr(env, s) : NULL;
@@ -782,7 +829,165 @@ static int p_sleep(void *ctx)
     return 1;
 }
 
-static const struct ui_platform plat = { p_text, p_launch, p_back, p_send, p_apps, p_image, p_screenshot, p_sleep, p_measure };
+/* a web page full screen: Rinnegan's web app (web/, org.rinnegan.web) on that url, as Kiosk's url tap_action */
+#define WEB_PKG "org.rinnegan.web"
+static void p_open_url(void *ctx, const char *url)
+{
+    (void)ctx; JNIEnv *env = ui_env;
+    if ((*env)->PushLocalFrame(env, 16)) return;
+    jobject am = activity_manager(env);
+    jobject i = am ? (*env)->NewObject(env, c_intent, m_intent, (*env)->NewStringUTF(env, "android.intent.action.VIEW")) : NULL;
+    jobject u = i ? (*env)->CallStaticObjectMethod(env, c_uri, m_uri_parse, (*env)->NewStringUTF(env, url)) : NULL;
+    if (!failed(env, "Uri.parse") && u) {
+        (*env)->CallObjectMethod(env, i, m_setdata, u);
+        (*env)->CallObjectMethod(env, i, m_classname, (*env)->NewStringUTF(env, WEB_PKG), (*env)->NewStringUTF(env, WEB_PKG ".Web"));
+        (*env)->CallObjectMethod(env, i, m_flags, (jint)0x10000000);                 /* NEW_TASK */
+        jint r = (*env)->CallIntMethod(env, am, m_start, NULL, NULL, i, NULL, NULL, NULL, 0, 0, NULL, NULL, 0);
+        if (failed(env, "startActivityAsUser") || r < 0) say("web page: %s not started (%d): is " WEB_PKG " installed?", url, r);
+    }
+    (*env)->ExceptionClear(env);
+    (*env)->PopLocalFrame(env, NULL);
+}
+
+/* ---------------------------------------------------------------- pictures over HTTP (the dashboard's)
+ * Home Assistant's camera snapshots and media art, by the url its state gives (entity_picture: its own short-lived
+ * token in it, so no login of ours), from the LAN: plain HTTP/1.0, read whole (8 MB at most), decoded and cut on a
+ * thread of its own (attached to the VM, as decode_thread), the UI woken through the pipe */
+#define NFETCH 16
+static struct { int want, busy; char url[1024]; int w, h; } fq[NFETCH];
+struct fetch_res { int slot, w, h; uint32_t *px; struct fetch_res *next; };
+static struct fetch_res *fetch_out;
+static pthread_cond_t fetch_cv = PTHREAD_COND_INITIALIZER;
+static int fetch_up;
+
+static uint8_t *http_fetch(const char *url, size_t *len)
+{
+    char host[128], port[8] = "80", path[900]; const char *p = url;
+    if (strncmp(p, "http://", 7)) return NULL;
+    p += 7;
+    const char *sl = strchr(p, '/'), *end = sl ? sl : p + strlen(p);
+    snprintf(host, sizeof host, "%.*s", (int)(end - p), p);
+    snprintf(path, sizeof path, "%s", sl ? sl : "/");
+    char *c = strrchr(host, ':'); if (c) { *c = 0; snprintf(port, sizeof port, "%s", c + 1); }
+    struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *ai = NULL;
+    if (getaddrinfo(host, port, &hints, &ai) || !ai) return NULL;
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    struct timeval tv = { 5, 0 };
+    if (fd >= 0) { setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv); tv.tv_sec = 15; setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); }
+    if (fd < 0 || connect(fd, ai->ai_addr, ai->ai_addrlen)) { if (fd >= 0) close(fd); freeaddrinfo(ai); return NULL; }
+    freeaddrinfo(ai);
+    char req[1200]; int n = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s:%s\r\nUser-Agent: rinnegan\r\n\r\n", path, host, port);
+    if (n <= 0 || n >= (int)sizeof req || write(fd, req, (size_t)n) != n) { close(fd); return NULL; }
+    size_t cap = 131072, have = 0; uint8_t *b = malloc(cap);
+    for (ssize_t r; b; ) {
+        if (have == cap) { if (cap >= (8u << 20)) { free(b); b = NULL; break; } uint8_t *nb = realloc(b, cap * 2); if (!nb) { free(b); b = NULL; break; } b = nb; cap *= 2; }
+        r = read(fd, b + have, cap - have);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;
+        have += (size_t)r;
+    }
+    close(fd);
+    if (!b) return NULL;
+    uint8_t *body = NULL;
+    for (size_t i = 0; i + 3 < have; i++) if (!memcmp(b + i, "\r\n\r\n", 4)) { body = b + i + 4; break; }
+    if (!body || have < 12 || memcmp(b, "HTTP/1.", 7) || memcmp(b + 9, "200", 3)) { free(b); return NULL; }
+    *len = have - (size_t)(body - b);
+    memmove(b, body, *len);
+    return b;
+}
+
+/* a decoded bitmap cut to w x h's shape (fit: cover) and scaled to it: opaque pixels, or NULL */
+static uint32_t *cover_px(JNIEnv *env, jobject bmp, int w, int h)
+{
+    uint32_t *out = NULL;
+    if ((*env)->PushLocalFrame(env, 8)) return NULL;
+    int bw = (*env)->CallIntMethod(env, bmp, m_bmp_w), bh = (*env)->CallIntMethod(env, bmp, m_bmp_h);
+    if (bw <= 0 || bh <= 0 || w <= 0 || h <= 0 || w > 2048 || h > 2048) goto out;
+    double sa = (double)bw / bh, ta = (double)w / h;
+    int cw = bw, ch = bh;
+    if (sa > ta) cw = (int)(bw * ta / sa + 0.5); else ch = (int)(bh * sa / ta + 0.5);
+    if (cw < 1) cw = 1;
+    if (ch < 1) ch = 1;
+    /* what is cut: the sides equally, rows from the bottom (Kiosk's live view of these cameras keeps the top: measured
+     * against its picture-entity card on the Show 8, Dec 21) */
+    jobject cut = cw != bw || ch != bh ? (*env)->CallStaticObjectMethod(env, c_bitmap, m_bmp_crop, bmp, (bw - cw) / 2, 0, cw, ch) : bmp;
+    jobject sc = cut && (cw != w || ch != h) ? (*env)->CallStaticObjectMethod(env, c_bitmap, m_bmp_scale, cut, w, h, JNI_TRUE) : cut;
+    if (failed(env, "fetch scale") || !sc) goto out;
+    AndroidBitmapInfo bi; void *p;
+    if (!AndroidBitmap_getInfo(env, sc, &bi) && bi.format == ANDROID_BITMAP_FORMAT_RGBA_8888 && (int)bi.width == w && (int)bi.height == h &&
+        !AndroidBitmap_lockPixels(env, sc, &p)) {
+        if ((out = malloc((size_t)w * h * 4)))
+            for (int y = 0; y < h; y++) {
+                uint32_t *d = out + (size_t)y * w; const uint32_t *r = (const uint32_t *)((uint8_t *)p + (size_t)y * bi.stride);
+                for (int x = 0; x < w; x++) d[x] = r[x] | 0xFF000000u;
+            }
+        AndroidBitmap_unlockPixels(env, sc);
+    }
+    if (sc != bmp) (*env)->CallVoidMethod(env, sc, m_bmp_recycle);
+    if (cut && cut != bmp && cut != sc) (*env)->CallVoidMethod(env, cut, m_bmp_recycle);
+out:
+    (*env)->ExceptionClear(env);
+    (*env)->PopLocalFrame(env, NULL);
+    return out;
+}
+
+static void *fetch_thread(void *arg)
+{
+    (void)arg; JNIEnv *env;
+    if ((*vm)->AttachCurrentThread(vm, &env, NULL)) return NULL;
+    for (;;) {
+        pthread_mutex_lock(&img_lock);
+        int i;
+        for (;;) {
+            for (i = 0; i < NFETCH && !(fq[i].want && !fq[i].busy); i++) {}
+            if (i < NFETCH) break;
+            pthread_cond_wait(&fetch_cv, &img_lock);
+        }
+        char url[1024]; int w = fq[i].w, h = fq[i].h;
+        snprintf(url, sizeof url, "%s", fq[i].url); fq[i].want = 0; fq[i].busy = 1;
+        pthread_mutex_unlock(&img_lock);
+        size_t n = 0; uint8_t *data = http_fetch(url, &n); uint32_t *px = NULL;
+        if (data && n && !(*env)->PushLocalFrame(env, 8)) {
+            jbyteArray arr = (*env)->NewByteArray(env, (jsize)n);
+            if (arr) {
+                (*env)->SetByteArrayRegion(env, arr, 0, (jsize)n, (const jbyte *)data);
+                jobject bmp = (*env)->CallStaticObjectMethod(env, c_bfactory, m_decode, arr, 0, (jint)n);
+                if (!failed(env, "fetch decode") && bmp) { px = cover_px(env, bmp, w, h); (*env)->CallVoidMethod(env, bmp, m_bmp_recycle); }
+            }
+            (*env)->ExceptionClear(env);
+            (*env)->PopLocalFrame(env, NULL);
+        }
+        free(data);
+        struct fetch_res *r = calloc(1, sizeof *r);
+        pthread_mutex_lock(&img_lock);
+        fq[i].busy = 0;
+        if (r) { r->slot = i; r->px = px; r->w = w; r->h = h; r->next = fetch_out; fetch_out = r; } else free(px);
+        pthread_mutex_unlock(&img_lock);
+        if (write(wake_pipe[1], "f", 1) < 0) {}
+    }
+    return NULL;
+}
+
+static void p_fetch(void *ctx, int slot, const char *url, int w, int h)
+{
+    (void)ctx;
+    if (slot < 0 || slot >= NFETCH || !url || strlen(url) >= sizeof fq[0].url) return;
+    pthread_mutex_lock(&img_lock);
+    snprintf(fq[slot].url, sizeof fq[slot].url, "%s", url); fq[slot].w = w; fq[slot].h = h; fq[slot].want = 1;
+    if (!fetch_up) { pthread_t t; if (!pthread_create(&t, NULL, fetch_thread, NULL)) { pthread_detach(t); fetch_up = 1; } }
+    pthread_cond_signal(&fetch_cv);
+    pthread_mutex_unlock(&img_lock);
+}
+
+static void fetches_done(struct scene *s)                       /* UI thread: what came */
+{
+    pthread_mutex_lock(&img_lock);
+    struct fetch_res *r = fetch_out; fetch_out = NULL;
+    pthread_mutex_unlock(&img_lock);
+    while (r) { struct fetch_res *nx = r->next; scene_fetched(s, r->slot, r->px, r->px ? r->w : 0, r->px ? r->h : 0); free(r); r = nx; }
+}
+
+static const struct ui_platform plat = { p_text, p_launch, p_back, p_send, p_apps, p_image, p_screenshot, p_sleep, p_measure, p_fetch, p_open_url };
 
 /* artwork: JPEG/PNG/BMP bytes -> ART_PX square (the middle of it), the buffer's layout */
 static void art(struct scene *s, const uint8_t *b, size_t n)
@@ -830,6 +1035,80 @@ static void layer_show(JNIEnv *env, struct layer *l, int on)
     int bad = failed(env, on ? "show" : "hide");
     (*env)->CallStaticVoidMethod(env, c_sc, m_close);
     if (!failed(env, "closeTransaction") && !bad) l->shown = on;
+}
+
+/* ---------------------------------------------------------------- Data Storm under the dashboard
+ * Its own opaque layer under ours (z STORM_LAYER), the size of the dashboard's window (dash_storm_rect), drawn with
+ * OpenGL ES 2 on a thread of its own (storm_gl.c: one context, one thread) at up to 60 fps, only while it is wanted;
+ * the UI thread shows the layer once a first frame is up and hides it the moment it is not wanted, and ours is see-
+ * through over it (gfx_clear: the dashboard's hole).  Measured on the Show 8 (2026-12-21, tests/stormtest.c): 59 fps,
+ * 16-17 % of one core, its heap flat over 15 min */
+#define STORM_LAYER 1999980000          /* under ours, over every window */
+static struct layer storm_l;
+static struct { pthread_mutex_t m; pthread_cond_t c; int want, ready, quit; struct storm_settings set; struct rect r; }
+    sto = { .m = PTHREAD_MUTEX_INITIALIZER, .c = PTHREAD_COND_INITIALIZER };
+static float storm_density = 1;
+
+static void *storm_thread(void *arg)
+{
+    (void)arg;
+    struct storm *st = NULL; struct storm_gl *g = NULL; float *q = malloc(sizeof(float) * 16 * 4000);
+    long long last = 0;
+    for (;;) {
+        pthread_mutex_lock(&sto.m);
+        while (!sto.want && !sto.quit) {
+            if (sto.ready) sto.ready = 0;
+            pthread_cond_wait(&sto.c, &sto.m);
+            last = 0;
+        }
+        int quit = sto.quit;
+        pthread_mutex_unlock(&sto.m);
+        if (quit || !q) break;
+        if (!st) {
+            st = storm_new(&sto.set, storm_l.w, storm_l.h, storm_density, (uint32_t)mono_ms());
+            int aw, ah; const uint8_t *at = st ? storm_atlas(st, &aw, &ah) : NULL;
+            g = st ? storm_gl_new(storm_l.win, storm_l.w, storm_l.h, 1) : NULL;
+            if (!g || storm_gl_atlas(g, at, aw, ah)) { say("storm: OpenGL setup failed: the dashboard goes black there"); break; }
+            say("storm: %dx%d, %d clusters", storm_l.w, storm_l.h, storm_count(st));
+        }
+        long long t = mono_ms();
+        float dt = last ? (t - last) / 1000.0f : 0; last = t;
+        if (dt > 0.1f) dt = 0.1f;                               /* (a stall: no jump) */
+        storm_step(st, dt);
+        int n = storm_quads(st, q, 4000);
+        if (storm_gl_frame(g, q, n, storm_background(st))) { say("storm: a frame failed: stopped"); break; }
+        pthread_mutex_lock(&sto.m);
+        if (!sto.ready && sto.want) { sto.ready = 1; if (wake_pipe[1] >= 0) { char c = 's'; (void)!write(wake_pipe[1], &c, 1); } }
+        pthread_mutex_unlock(&sto.m);
+        long long spent = mono_ms() - t;                        /* (the swap waits for vsync; this only if it did not) */
+        if (spent < 14) usleep((useconds_t)(14 - spent) * 1000);
+    }
+    pthread_mutex_lock(&sto.m); sto.ready = -1; pthread_mutex_unlock(&sto.m);   /* never again: ours stays black there */
+    if (g) storm_gl_free(g);
+    if (st) storm_free(st);
+    free(q);
+    return NULL;
+}
+
+/* dash.conf asks for Data Storm (a "storm" line): ours is made see-through-able (RGBA) for it, else opaque as ever */
+static int dash_wants_storm(void)
+{
+    const char *path = getenv("HMUI_DASH"); if (!path || !*path) path = "/data/local/hassmic/dash.conf";
+    FILE *f = fopen(path, "r"); if (!f) return 0;
+    char l[256]; int yes = 0;
+    while (!yes && fgets(l, sizeof l, f)) yes = !strncmp(l, "storm", 5) && (l[5] == ' ' || l[5] == '\t' || l[5] == '\n');
+    fclose(f);
+    return yes;
+}
+
+static void layer_at(JNIEnv *env, struct layer *l, int x, int y)
+{
+    (*env)->CallStaticVoidMethod(env, c_sc, m_open);
+    if (failed(env, "openTransaction")) return;
+    (*env)->CallVoidMethod(env, l->sc, m_pos, (jfloat)x, (jfloat)y);
+    failed(env, "setPosition");
+    (*env)->CallStaticVoidMethod(env, c_sc, m_close);
+    failed(env, "closeTransaction");
 }
 
 /* the words' layer: shown or hidden, at that opacity, in one transaction */
@@ -990,7 +1269,8 @@ static void *ui_main(void *arg)
     int W = (*env)->GetIntField(env, di, f_di_w), H = (*env)->GetIntField(env, di, f_di_h), rot = (*env)->GetIntField(env, di, f_di_rot);
     int h = H - band - GRIP;
     disp_w = W; disp_h = H; disp_rot = rot; layer_h = h;
-    if (W <= 0 || h <= 0 || layer_make(env, &screen_l, "hassmic-screen", W, h, GRIP, LAYER, 1)) { say("no layer"); exit(5); }
+    int storm_wanted = dash_wants_storm();
+    if (W <= 0 || h <= 0 || layer_make(env, &screen_l, "hassmic-screen", W, h, GRIP, LAYER, !storm_wanted)) { say("no layer"); exit(5); }
     overscan(env, rot, band, GRIP);                             /* band 0: none along the bottom */
     if (band > 0 && layer_make(env, &band_l, "hassmic-band", W, band, GRIP + h, BAND_LAYER, 1)) say("no band layer");
     if (layer_make(env, &grip_l, "hassmic-grip", W, GRIP, 0, BAND_LAYER, 1)) say("no grip layer"); else grip_draw(env, 0);
@@ -1016,6 +1296,17 @@ static void *ui_main(void *arg)
     }
     struct scene *s = scene_new(W, h, band, &plat, NULL, mono_ms());
     the_scene = s;
+    struct rect swin;                                           /* Data Storm under the dashboard: its layer and thread */
+    if (storm_wanted && dash_storm_settings(&sto.set) && dash_storm_layer(s, &swin)) {
+        storm_density = W / 960.0f;                             /* (scene.h's unit: about Kiosk's dp on the Show 8) */
+        pthread_t st;
+        if (layer_make(env, &storm_l, "hassmic-storm", swin.x1 - swin.x0, swin.y1 - swin.y0, GRIP + swin.y0, STORM_LAYER, 1))
+            { say("storm: no layer"); storm_l.win = NULL; }
+        else {
+            layer_at(env, &storm_l, swin.x0, GRIP + swin.y0);
+            if (pthread_create(&st, NULL, storm_thread, NULL)) storm_l.win = NULL; else pthread_detach(st);
+        }
+    }
     scene_words_grab(s, t.fd >= 0 ? 0 : -1);
     { pthread_t dt; if (!pthread_create(&dt, NULL, decode_thread, NULL)) pthread_detach(dt); }
     char loc[PROP_VALUE_MAX] = "";                              /* 12-hour clock where the locale has it */
@@ -1078,6 +1369,17 @@ static void *ui_main(void *arg)
         }
         int dr = scene_drawer(s);                                /* the grip as the drawer's top while it is out */
         if (dr != grip_as) { grip_draw(env, dr); grip_as = dr; }
+        if (storm_l.win) {                                       /* Data Storm: wanted while the dashboard is in front */
+            struct rect sr; int want = scene_storm(s, &sr), ready;
+            pthread_mutex_lock(&sto.m);
+            if (sto.ready < 0) want = 0;
+            if (want != sto.want) { sto.want = want; pthread_cond_signal(&sto.c); }
+            ready = sto.ready;
+            pthread_mutex_unlock(&sto.m);
+            if (want && ready == 1 && !storm_l.shown) { layer_show(env, &storm_l, 1); if (storm_l.shown) scene_storm_live(s, 1); }
+            else if ((!want || ready < 0) && storm_l.shown) { scene_storm_live(s, 0); layer_show(env, &storm_l, 0); }
+            if (ready < 0) { say("storm: off for good (see above)"); storm_l.win = NULL; scene_storm_live(s, 0); }
+        }
         if (vis && holding) holding = 0;                         /* ours again before the app had drawn */
         if (!vis && shown == 1 && !holding) { holding = 1; hold_t0 = now; next_hold = now; }   /* an app came: hold */
         if (holding && now >= next_hold) {
@@ -1096,6 +1398,7 @@ static void *ui_main(void *arg)
             if (loaded_apps) { scene_apps(s, loaded_apps, loaded_n); loaded_apps = NULL; loaded_n = 0; }
             pthread_mutex_unlock(&apps_lock);
             images_done(s);
+            fetches_done(s);
         }
         if (t.fd >= 0 && (p[2].revents & (POLLERR | POLLHUP | POLLNVAL))) {   /* gone: poll would not sleep */
             say("touch: the device went away"); touch_gone(&t, s, now); next_touch = now + 5000; scene_words_grab(s, -1);

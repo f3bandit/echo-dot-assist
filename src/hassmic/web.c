@@ -92,6 +92,7 @@
 #include "../third_party/monocypher.h"
 #include <ctype.h>
 #include "mass.h"
+#include "musicsrc.h"
 #include "screen.h"
 #include <errno.h>
 #include <limits.h>
@@ -1394,6 +1395,15 @@ static int note_save(const char *s, size_t len)
 
 /* members: the Echos of our network (for the login page's "through another Echo"; what beacons say anyway).
  * port: the page's own, which it calls the other Echos on; the URL it was opened at may be a reverse proxy's (80, 443) */
+/* setting web_trust_lan, "Trusted network": a browser on this Echo's own network (the same /24 as the address it
+ * reached the Echo at) is let in at its first login, no button, and named so on the Approved browsers list.  On by
+ * default: Home Assistant's Visit link opens an Echo's settings at once, wherever in the house it stands, without
+ * walking over to press its buttons.  Off: the button again for every new browser (a network guests share) */
+static _Atomic int trust_lan = 1;
+/* HASSMIC_TRUST_LAN=0: off by default (the tests of the button's login: tests/webclient.py), before state/config is read */
+__attribute__((constructor)) static void trust_lan_default(void) { const char *e = getenv("HASSMIC_TRUST_LAN"); if (e) trust_lan = atoi(e) != 0; }
+int web_trust_lan(int set) { if (set >= 0) atomic_store(&trust_lan, set ? 1 : 0); return atomic_load(&trust_lan); }
+
 static size_t hello_json(char *o, size_t cap, int members)
 {
     char p[65], name[160], node[160], nt[NOTE_MAX * 2 + 8]; size_t n;    /* no control characters in it: 2 bytes a byte at most */
@@ -1403,6 +1413,7 @@ static size_t hello_json(char *o, size_t cap, int members)
                          name, node, nt, board.model, board.codename, VERSION, p, start_id, core_web_port);
     /* no action button (board.action_combo): the page names what stands in for it */
     if (board.action_combo && n < cap) n += (size_t)snprintf(o + n, cap - n, ",\"action\":\"volume_keys\"");
+    if (atomic_load(&trust_lan) && n < cap) n += (size_t)snprintf(o + n, cap - n, ",\"trust_lan\":true");   /* (the page logs in by itself) */
     if (members && n < cap) { n += (size_t)snprintf(o + n, cap - n, ",\"members\":"); if (n < cap) n += arb_members_json(o + n, cap - n); }
     if (n < cap) n += (size_t)snprintf(o + n, cap - n, "}");
     return n < cap ? n : cap - 1;
@@ -1540,6 +1551,7 @@ static void state_json(int fd, const struct req *r, const uint8_t me[32])
     if (screen_present()) {                                       /* the screen: its home app, its music pages */
         n = app(o, n, cap, ",\"screen\":"); n += screen_status_json(o + n, cap - n);
         n = app(o, n, cap, ",\"mass\":"); n += mass_status_json(o + n, cap - n);
+        n = app(o, n, cap, ",\"otogakure\":"); n += musicsrc_oto_status_json(o + n, cap - n);
     }
     /* plugins that came here from another Echo without this Echo's button, until dismissed (5.4: said where the
      * owner sees it without looking for it: the page shows them on every page) */
@@ -2235,7 +2247,7 @@ static int seal2(const uint8_t pub[32], const char *ctr, const uint8_t *nonce, c
     return 0;
 }
 
-/* /api/screen  POST "home <package>" | "home" (the face) | "home @music" (the music page) | "home -" (none chosen: Kiosk
+/* /api/screen  POST "home <package>" | "home" (the face) | "home @music" (the music page) | "home @dash" (the dashboard) | "home -" (none chosen: Kiosk
  * Satellite where installed).  Signed */
 static void screen_api(int fd, struct req *r)
 {
@@ -2275,6 +2287,37 @@ static void mass_api(int fd, struct req *r)
     if (rc == -2) { respond_sjson(fd, r, 409, "{\"error\":\"Give Music Assistant's address\"}"); return; }
     if (rc == -3) { respond_sjson(fd, r, 409, "{\"error\":\"A new address takes the token again: it only ever goes where it was given\"}"); return; }
     char o[4096]; size_t n = mass_status_json(o, sizeof o);
+    respond_s(fd, r, rc ? 500 : 200, "application/json", NULL, o, n);
+}
+
+/* /api/otogakure  POST "<url hex | -> <token sealed, hex | - | =>": Otogakure for the screen's music page
+ * (musicsrc_oto.c): its address ("-": none) and its API token, sealed as a Wi-Fi password ("-": forget it, "=": keep
+ * it; a new address takes it again, 409).  Signed.  The token is never sent back: /api/state says only whether
+ * there is one. */
+static void oto_api(int fd, struct req *r)
+{
+    char uh[600] = "", th[5000] = "", url[260] = ""; uint8_t sealed[2400], tok[2401]; int tl = 0, ul = 0;
+    if (!signed_ok(r, 1)) { respond_json(fd, 401, "{\"error\":\"not logged in\"}"); return; }
+    if (!screen_present() || strcmp(r->method, "POST")) { respond_sjson(fd, r, 404, "{\"error\":\"not found\"}"); return; }
+    if (sscanf(r->body, "%599s %4999s", uh, th) != 2 || (strcmp(uh, "-") && (ul = unhex_any((uint8_t *)url, sizeof url - 1, uh)) < 0)
+        || (strcmp(th, "-") && strcmp(th, "=") && ((tl = unhex_any(sealed, sizeof sealed, th)) < 0 || unseal(r, sealed, (size_t)tl, tok)))) {
+        respond_sjson(fd, r, 400, "{\"error\":\"bad request\"}"); return;
+    }
+    if (strcmp(uh, "-")) url[ul] = 0; else snprintf(url, sizeof url, "-");
+    if (strcmp(url, "-") && strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) {
+        crypto_wipe(sealed, sizeof sealed); respond_sjson(fd, r, 400, "{\"error\":\"Give the address with http:// or https://\"}"); return;
+    }
+    for (char *c = url; *c; c++) if ((unsigned char)*c < 0x21 || *c == '"' || *c == '\\' || (unsigned char)*c > 0x7e) {
+        crypto_wipe(tok, sizeof tok); crypto_wipe(sealed, sizeof sealed); respond_sjson(fd, r, 400, "{\"error\":\"bad address\"}"); return;
+    }
+    tok[tl] = 0;                                        /* the page pads with zeros: a token has none */
+    for (int i = 0; i < tl && tok[i]; i++) if (tok[i] < 0x21 || tok[i] > 0x7e || tok[i] == '"' || tok[i] == '\\') {
+        crypto_wipe(tok, sizeof tok); crypto_wipe(sealed, sizeof sealed); respond_sjson(fd, r, 400, "{\"error\":\"not a token\"}"); return;
+    }
+    int rc = musicsrc_oto_connect(url, !strcmp(th, "-") ? "-" : !strcmp(th, "=") ? "" : (const char *)tok);
+    crypto_wipe(tok, sizeof tok); crypto_wipe(sealed, sizeof sealed);
+    if (rc == -3) { respond_sjson(fd, r, 409, "{\"error\":\"A new address takes the token again: it only ever goes where it was given\"}"); return; }
+    char o[4096]; size_t n = musicsrc_oto_status_json(o, sizeof o);
     respond_s(fd, r, rc ? 500 : 200, "application/json", NULL, o, n);
 }
 
@@ -4078,7 +4121,16 @@ static void handle(int fd)
         if (!getpeername(fd, (struct sockaddr *)&sa, &sl) && sa.sin_family == AF_INET) addr = sa.sin_addr.s_addr;
         sscanf(r.body, "%79s %n", h, &k);
         if (k) { snprintf(label, sizeof label, "%s", r.body + k); for (char *c = label; *c; c++) if ((unsigned char)*c < 0x20) *c = ' '; }
+        struct sockaddr_in la; socklen_t ll = sizeof la; uint32_t me = 0;
+        if (!getsockname(fd, (struct sockaddr *)&la, &ll) && la.sin_family == AF_INET) me = la.sin_addr.s_addr;
+        int lan = atomic_load(&trust_lan) && addr && me && (ntohl(addr) >> 8) == (ntohl(me) >> 8);
         if (unhex(pub, h, 32)) respond_json(fd, 400, "{\"error\":\"key\"}");
+        else if (lan) {                                         /* Trusted network: in at once */
+            char l[64]; snprintf(l, sizeof l, "%.40s (trusted network)", label);
+            pthread_mutex_lock(&lk); if (!client_of(pub)) add_client(pub, l, 0); pthread_mutex_unlock(&lk);
+            fprintf(stderr, "web: a browser on this network let in (Trusted network): %s\n", label);
+            respond_json(fd, 200, "{\"login\":\"approved\"}");
+        }
         else {
             /* "why" and "retry_s" beside "refused": a page of a build before them reads the word alone, as it did */
             word = login_ask(pub, label, addr, &why, &retry);
@@ -4217,6 +4269,7 @@ static void handle(int fd)
     else if (!strncmp(r.path, "/api/wifi", 9)) wifi_api(fd, &r);
     else if (!strcmp(r.path, "/api/radio")) radio_api(fd, &r);
     else if (!strcmp(r.path, "/api/mass")) mass_api(fd, &r);
+    else if (!strcmp(r.path, "/api/otogakure")) oto_api(fd, &r);
     else if (!strcmp(r.path, "/api/screen")) screen_api(fd, &r);
     else if (!strncmp(r.path, "/api/timer-sound", 16)) timer_sound_api(fd, &r);
     else if (!strncmp(r.path, "/api/sound/", 11)) sound_api(fd, &r);
