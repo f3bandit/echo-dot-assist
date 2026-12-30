@@ -91,7 +91,8 @@ const char *core_node_name(void);               /* "echo-dot-2-5695c4": the ESPH
 void core_node_of(const char *name, char node[64]);  /* any Echo's node from its name ("Echo Dot 2 5695c4"); a node stays */
 void core_identify(void);                       /* rainbow ring for 10 s and a sound: which Echo is this */
 int  core_ha_peers(uint32_t *addr, int max);    /* proto->peers under the lock (radio.c); no lock held */
-void core_mdns_refresh(void);                   /* the avahi service file written anew (ESPHome: radio.c's coordinator) */
+int  core_mdns_check(void);                     /* the avahi service file written anew where radio.c's coordinator is missing
+                                                 * from it or left in it (ESPHome); -1: it could not be; no lock held */
 void core_sound_preview(int s);                 /* sounds.h's sound once (the page's Sounds card), lock or not */
 /* Setup (OOBE): 1 from an install or a reset until Home Assistant took the Echo on (its voice assistant subscribed:
  * state/adopted); the ring shows stock's setup spinner meanwhile.  Any thread */
@@ -108,6 +109,7 @@ extern int core_duplex;
 
 /* lock held */
 enum state core_state(void);
+int core_run_open(void);                        /* a run is open: past IDLE, or the mic streams to one (-w remote's wake word run) */
 void core_set_state(enum state s);
 void core_link(int connected, int ready);       /* client connection / server wants pipelines.  (0,0) ends a running pipeline */
 void core_link_pause(void);                     /* the server asked to pause (Wyoming, HA's mute switch): core_link(1, 0), no error */
@@ -140,6 +142,7 @@ int  core_sound_on(int s, int set);              /* sounds.h's sound has its swi
 int  core_wake_in_request(int set);              /* the request's audio from the wake word on, not after it; -1 reads */
 int  core_end_of_request(int set);               /* the end of a request heard on the Echo (micend.h: MICEND_*), -1 reads */
 int  core_stop_ends_listening(int set);          /* "<wake word>, stop" also ends listening (main.c stop_word), -1 reads */
+int  core_stop_check(int set);                   /* "<wake word>, stop" checked before it is acted on (main.c stop_keyword), -1 reads */
 int  core_answer_by_voice(int set);              /* "<wake word>, answer" also answers a Drop In or a plugin's call (main.c
                                                     core_transcript; a phone's always), -1 reads */
 int  core_bt_announce(int set);                  /* same: "Connected to <name>" spoken (the chime: its own sound) */
@@ -153,6 +156,8 @@ enum { VOL_ASSISTANT, VOL_SOUNDS, VOL_TIMERS, VOL_CALLS, VOL_KINDS };
 #define VOL_OFFSET_MAX 100
 int  core_separate_volumes(int set);
 int  core_even_volume(int set);           /* setting even_volume: the same dB per point (main.c vol_even) */
+int  core_volume_step(int set);           /* setting volume_button_step: points a press of a volume button moves (-1 reads) */
+#define VOL_STEP_MAX 20
 int  core_kind_volume(int kind, int set);
 int  core_kind_linked(int kind, int set);
 int  core_kind_offset(int kind);

@@ -85,6 +85,8 @@ make unit                                         # C unit tests; microWakeWord 
 .venv/bin/python tests/fake_ha_esphome_buttons.py   # runs cancelled while HA thinks or streams; the "Button" event entity
 .venv/bin/python tests/fake_ha_esphome_address.py   # a new address: links closed, mDNS announced again (netaddr.c)
 .venv/bin/python tests/fake_zigbee.py             # zigbeed (src/zigbee/) on simulated RCPs (tests/zbair.py) with zigpy-deconz
+.venv/bin/python tests/fake_zigbee_choice.py      # which network zigbeed's router joins, after a failed try too
+.venv/bin/python tests/fake_zigbee_rejoin.py      # sleepy devices that rejoin without the network key, scripted frame by frame
 .venv/bin/python tests/fake_zigbee_z2m.py         # zigbeed with Zigbee2MQTT's library (npm ci --prefix tests/zigbee-js first)
 .venv/bin/python tests/fake_radio.py              # the Echo 4's Thread and Zigbee radio (radio.c): the real rcpbridge in
                                                  # front of a stand-in RCP (tests/fake_rcp.py), a stand-in of the border
@@ -103,6 +105,8 @@ make unit                                         # C unit tests; microWakeWord 
 .venv/bin/python tests/fake_web.py                # the settings page: login by the action button, signed requests, export/import;
                                                   # one wait for the button, nobody else's login in the time after each
                                                   # (one_wait: contested, run out, approved; adb; "off"), the count of asks
+.venv/bin/python tests/fake_web_conns.py          # the page's connections: silent and dripping ones, a browser's opened ahead,
+                                                  # a slow phone, a slow upload
 .venv/bin/python tests/fake_web_artifacts.py      # models copied from one Echo to another through the page, root's installer
 .venv/bin/python tests/fake_web_wifi.py           # Wi-Fi switch: the sealed password, its PSK, root's wifi.sh against a fake wpa_cli;
                                                    # the fixed address (both worlds, netwatch's keep, the way back)
@@ -158,6 +162,8 @@ tests/ota_push_test.sh                            # signed push-update path end 
                                                   # that burst and stall, what both otatools print when refused; a signed bundle
                                                   # under idle connections from two addresses, a bundle's first two seconds
 tests/otatool_test.sh                             # the PC's otatool (Python) against the Echo's (C)
+.venv/bin/python tests/fake_clock_step.py         # the clock put back and forward while hassmic runs (tests/clockstep.c): the live ring,
+                                                 # the Show's band, a request, Music Assistant's next try go on as if nothing was
 .venv/bin/python tests/fake_ha_update.py          # online updates: Home Assistant, GitHub and root's installer in one
 .venv/bin/python tests/fake_ha_wakesound.py       # wake sound removal off and on, against the PC's stand-in echo
 .venv/bin/python tests/fake_ha_volumes.py         # separate volumes: four of their own or following the music, media, keys,
@@ -266,8 +272,9 @@ A beta is published only when it brings the Echos something: each bundle goes ou
 (`hassmic-<codename>.content-id`, from `scripts/content-id.sh`: the bundle as it would be with the version left out,
 hashed; builds repeat byte for byte, so a commit that changes only CI, tests or the docs gives the same IDs), and when every
 model's ID equals the newest release's, `main` publishes nothing. Its commits then show in the next beta's notes. A push
-to `release` always publishes. On the models gamer-firebreak roots (the Echo Dot 5 and 4) the ID is that of the gamer-firebreak layer
-(below), the bundle's files with the policy files: a rule or the mirror script changed publishes too.
+to `release` always publishes. On the models gamer-firebreak roots (the Echo Dot 5 and 4 and the Echo 4) the ID is that
+of the gamer-firebreak layer (below), the bundle's files with the policy files: a rule or the mirror script changed
+publishes too.
 
 The release job packs the bundles again from the build jobs' artifacts, signed with the release key, and stops unless each
 is byte for byte the bundle its build job packed and checked (`<codename>.bundle-sha256`; the signature is a file of its
@@ -283,9 +290,11 @@ Home Assistant cannot compare that form and so offers whatever is on the channel
 Each release has `hassmic-<codename>.bundle` and `.bundle.sig` per model; the Echo picks its own by the board's
 `codename`. CI builds with `RELEASE=1`: the daemon reports the bare version.
 
-The models gamer-firebreak roots (`device.conf` `LAYER=1`: the Echo Dot 5, `cannoli`, and the Echo Dot 4, `brownie`) have a
+The models gamer-firebreak roots (`device.conf` `LAYER=1`: the Echo Dot 5, `cannoli`, the Echo Dot 4, `brownie`, and the
+Echo 4, `laser`) have a
 third file, `hassmic-<codename>-overlay.zip`: the layer for gamer-firebreak (`scripts/overlay.py`, which takes the model from
-the bundle's `device.conf`; [the Dot 5's page](devices/cannoli/README.md)), the bundle's files with the update key and the
+the bundle's `device.conf` and the Fire OS build the layer names from its `FIRMWARE_FILE`, as gamer-firebreak asks;
+[the Dot 5's page](devices/cannoli/README.md)), the bundle's files with the update key and the
 model's SELinux chain, packed again by the release job and held to the build job's as the bundle is
 (`<codename>.overlay-sha256`). It is
 not signed: gamer-firebreak bakes what its manifest names into the image and runs its mirror script on the computer it runs
@@ -510,6 +519,12 @@ feature request; questions go to Discussions, security problems to a private rep
 hassmic version, model, how many Echos, protocol and Home Assistant's version; the code of conduct is
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Pull requests get `.github/pull_request_template.md`.
 
+Only the forms: an issue opened by the API or `gh issue create` skips them (`blank_issues_enabled: false` only hides
+the blank issue in the web's chooser), so triage closes one whose body answers none of `FORM_KEYS` (one required field
+of each form; `make unit-triage` holds them to the forms; answered: the first line under the heading is not `_No response_`,
+which is how a form writes a field left empty) as not planned, with a link to the forms. Exempt: the maintainers' own issues, and those opened by someone
+other than their author (made from a discussion) or transferred from another repository (`changes.old_issue`).
+
 Labels (the table in `.github/triage.py`, created or updated by `GH_TOKEN=$(gh auth token) python3 .github/triage.py
 labels`): a type (`bug`, `enhancement`, `install`, `model support`, `question`), areas (`area: …`), models
 (`model: <codename>`), and whose turn it is, kept by `.github/workflows/triage.yml`:
@@ -580,8 +595,8 @@ design and measurements in `docs/` and `PLAN.md`: a wiki page links there.
   (`https://github.com/Gamer92000/echo-dot-assist/wiki/<Page>#<heading>`) whose page or heading is gone.
   `python3 tools/wiki.py build <dir>` writes the pages as the wiki gets them, to look at.
 - Screenshots of the settings page: `tools/wikishots/shots.mjs` (`make build/hassmic-host`, then `npm ci` in
-  `tools/wikishots/`; a Firefox or Chrome, `BROWSER`). It runs the PC build with a stand-in Home Assistant in a
-  headless browser and makes again every `docs/wiki/img/settings/*.png` a page names, light and dark; `--all <dir>`
+  `tools/wikishots/`; Node 22.12 or newer; a Firefox or Chrome, `BROWSER`). It runs the PC build with a stand-in
+  Home Assistant in a headless browser and makes again every `docs/wiki/img/settings/*.png` a page names, light and dark; `--all <dir>`
   writes every page and card of the settings page into `<dir>` to choose new ones from (`page-<page>-<theme>.png`,
   `card-<page>--<card title>-<theme>.png`). After a change to the page, run it and commit what changed.
   Figures: CeTZ sources in `docs/img/src/` as the README's (`tools/figures.sh`). The Echo Show's screen:

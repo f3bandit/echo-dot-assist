@@ -38,6 +38,7 @@
 #include "screen.h"
 #include "afe_parcel.h"
 #include "logread.h"
+#include "monocond.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -366,7 +367,7 @@ static void timer_px(struct rgb *row, int w, int pm)
 /* ---------------------------------------------------------------- state */
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+MONO_COND(cv)
 static struct { long long at; int arg, on, ms; } act[P_COUNT];     /* ms: how long it shows (pats', or its design's) */
 static struct ring_light light = { .on = 0, .brightness = 1, .color_brightness = 1, .r = 1, .g = 1, .b = 1, .effect = E_NONE, .fill = 100 }, flash;
 static struct ring_light alert; static int alert_on;     /* ringalert.h: over Home Assistant's light, under a flash */
@@ -790,7 +791,7 @@ static void *band_thread(void *arg)
             /* no renderer for these rows: again at retry_at, meanwhile a second at a time for the checks above (Wi-Fi
                motion's wake would be up to 30 s late); a new height ("Light band") tries again at once */
             pthread_mutex_lock(&lock);
-            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += 1;
+            struct timespec ts = mono_in(1000);
             if (rows == want && !wake_req) pthread_cond_timedwait(&cv, &lock, &ts);
             pthread_mutex_unlock(&lock);
             continue;
@@ -802,7 +803,7 @@ static void *band_thread(void *arg)
             if (rc == -2) {                         /* the screen UI on its way (screen.c gives it 30 s): soon again */
                 if (!waited++) fprintf(stderr, "band: waiting for the screen UI\n");
                 pthread_mutex_lock(&lock);
-                struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += 1;
+                struct timespec ts = mono_in(1000);
                 if (rows == want) pthread_cond_timedwait(&cv, &lock, &ts);
                 pthread_mutex_unlock(&lock);
                 continue;
@@ -840,7 +841,7 @@ static void *band_thread(void *arg)
                 off_ui = 0; have_rows = -1; continue;   /* overscan (its grip) ringbar.dex's "off" gives back) */
             }
             pthread_mutex_lock(&lock);
-            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += 1;
+            struct timespec ts = mono_in(1000);
             if (rows == have_rows && !wake_req) pthread_cond_timedwait(&cv, &lock, &ts);
             pthread_mutex_unlock(&lock);
             continue;
@@ -900,12 +901,10 @@ static void *band_thread(void *arg)
             long long nw = mono_ns();
             frame_at += FRAME_NS;
             if (frame_at < nw || frame_at > nw + 2 * FRAME_NS) frame_at = nw + FRAME_NS;      /* late, or the band was still */
-            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-            long long ns = ts.tv_nsec + (frame_at - nw);
-            ts.tv_sec += ns / 1000000000LL; ts.tv_nsec = ns % 1000000000LL;
+            struct timespec ts = { frame_at / 1000000000LL, frame_at % 1000000000LL };
             pthread_cond_timedwait(&cv, &lock, &ts);
         } else {                                    /* dark: until something changes, or the timeout check is due */
-            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += 1;
+            struct timespec ts = mono_in(1000);
             if (!wake_req && changes == seen_changes && rows == have_rows) pthread_cond_timedwait(&cv, &lock, &ts);
         }
         pthread_mutex_unlock(&lock);

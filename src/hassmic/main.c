@@ -68,6 +68,7 @@
 #include "wakeauto.h"
 #include "micgain.h"
 #include "wordtail.h"
+#include "scorebias.h"
 #include "wakealign.h"
 #include "netaddr.h"
 #include "netio.h"
@@ -90,6 +91,7 @@
 #include "whisper.h"
 #include "settings.h"
 #include "sources.h"
+#include "stopcheck.h"
 #include "update.h"
 #include "web.h"
 #include "board.h"
@@ -275,13 +277,18 @@ pthread_mutex_t core_lock = PTHREAD_MUTEX_INITIALIZER;
 static int connected, satellite_running;
 static int link_paused;                 /* lock held: Home Assistant told the satellite to pause (core_link_pause) */
 static enum state state;
-static time_t state_since;
+static long long state_since;           /* mono_ms */
+static long long mono_ms(void);
 /* lock held: what SPEAKING plays is Home Assistant's media (play_media), for duck.c: no run of ours.  Set as it is
  * asked for when nothing plays yet, else as its stream starts (tts_kind): a reply still playing is still a reply */
 static int speak_media;
 static atomic_int streaming, trigger_pending, button_pending, pair_pending, held_pending, stop_pending, quit;
 static atomic_int flush_playback, alarm_on;   /* barge-in: drop queued TTS; a finished timer rings */
-static atomic_int busy;                             /* state != IDLE, for threads without the lock (the ring pauses) */
+static atomic_int busy;                             /* state != IDLE, for threads without the lock */
+static atomic_int run_busy;                         /* run_open(), the same way: a timer's ring pauses for it */
+/* lock held: a request, a reply or an announcement.  Home Assistant's media is SPEAKING too, but no run of ours: a radio
+ * plays for hours, and a ring that waited for its end would come hours late */
+static int run_open(void) { return state != IDLE && !(state == SPEAKING && speak_media); }
 static atomic_int tts_on, music_on;                 /* something plays: the wake word model lowers its threshold then.
                                                     * music_on: a bit per music source (1 << its number) */
 
@@ -497,6 +504,7 @@ static void led_for(enum state from, enum state to)
 /* ---------------------------------------------------------------- state (call with lock held) */
 
 enum state core_state(void) { return state; }
+int core_run_open(void) { return state != IDLE || atomic_load(&streaming); }
 
 void core_set_state(enum state s)
 {
@@ -509,19 +517,25 @@ void core_set_state(enum state s)
     /* the words on the screen (screen.c): a request from idle takes the last one's away, idle lets them fade */
     if (state == IDLE) screen_words(SCREEN_WORDS_RUN, NULL);
     else if (s == IDLE) screen_words(SCREEN_WORDS_IDLE, NULL);
-    state = s; state_since = time(NULL);
+    state = s; state_since = mono_ms();
     atomic_store(&busy, s != IDLE);
+    atomic_store(&run_busy, run_open());
     tell_plugins();                     /* `state` plugins hear it (plugin.c STATE): never what was said */
     /* the Echos that heard it too duck while we answer (duck.c); HA's media is no answer, a radio would hold them down */
-    duck_busy(s != IDLE && !(s == SPEAKING && speak_media));
+    duck_busy(run_open());
 }
-
-static long long mono_ms(void);
 
 /* Amazon's keyword models accept the wake word at a lower score while the device itself makes noise (kw.cfg.json:
  * "AlarmState" 1 cuts the ECHO threshold from 0.75 to 0.45, "AudioPlayerState" / "audio_playback" 1 to 0.70), because
  * that is when the user shouts over it and a false accept costs little. */
 static atomic_llong own_sound_ms;                   /* last time something of ours started or stopped playing */
+
+/* Our own sound in the room before a wake word heard now (scorebias.h): music, a reply, a ring, or one of them
+ * stopped less than 1.5 s ago (what the echo canceller leaves of it fades) */
+static int own_playing(void)
+{
+    return atomic_load(&music_on) || atomic_load(&tts_on) || atomic_load(&alarm_on) || mono_ms() - atomic_load(&own_sound_ms) < 1500;
+}
 
 static void playback_hint(void)
 {
@@ -567,6 +581,7 @@ static int wake_next = -1;                          /* asked for, takes effect w
 static const char *wake_refused = "";
 static atomic_int wake_switch;                      /* capture thread: load the active ones */
 static char wake_loaded[WAKE_SLOTS][64];            /* under core_lock: the names of the ones loaded, by slot ("": none) */
+static char wake_loaded_id[WAKE_SLOTS][64];         /* under core_lock: their ids ("alexa-de-DE"), as stopcheck_floor knows them */
 static char wake_phrase[64];                        /* under core_lock: the one that started the run ("": the first) */
 
 static const char *models_dir(void) { const char *e = getenv("HASSMIC_MODELS"); return e ? e : "/data/local/hassmic/models"; }
@@ -1103,39 +1118,14 @@ static void req_end(void)
     plugin_request_end(req_why ? req_why : PLUGIN_REQEND_HA);
     req_why = 0;
 }
-/* Lock held.  A run whose audio opens on the wake word with its length told (replay_whole and proto->start_wake):
- * start_held, its start waits for the word's end (talker_from), found up to ~0.5 s after the wake word (word_tail_end),
- * since the length goes in the start; then wake_split counts the word's samples still to go out, after which the
- * lead-in comes.  So Home Assistant, which leaves the told bytes out of speech to text and its VAD (Home Assistant
- * 2026.12, assist_pipeline _skip_audio, before its MicroVad), gets the lead-in and the command as without the word,
- * and whatever hears the stream before it (a speaker recognition) the word too.  Counted on what goes out, not on the
- * ring: wake sound removal holds audio back and releases it later, noise reduction by frames */
-static int start_held;
-static size_t wake_split;                           /* samples of the word still to go before the lead-in; 0: none */
-/* what the held start says, and where the replay of the word begins, as they were at pipeline_start: on_wake writes
- * wake_phrase and kw_begin at every detection, and one heard while the start is held (the other slot's word, a command
- * that begins with one) named the other word to Home Assistant and moved the replay onto it (a review of #323, 1) */
-static char held_phrase[64], held_id[64];
+/* Where the replay of the word begins, as it was at pipeline_start: on_wake writes kw_begin at every detection, and
+ * one heard before the replay starts (the other slot's word, a command that begins with one) moved the replay onto it
+ * (a review of #323, 1) */
 static uint64_t run_kw_begin;
-static void lead_in(void);
-static void mic_put(const void *pcm, size_t len)
+static void mic_out(const void *pcm, size_t len)    /* lock held: a request's audio as Home Assistant gets it */
 {
     proto->audio(pcm, len);
     if (req_open) plugin_request_audio(pcm, len);
-}
-static void mic_out(const void *pcm, size_t len)    /* lock held: a request's audio as Home Assistant gets it */
-{
-    if (wake_split) {
-        size_t n = len / 2;
-        if (n < wake_split) { wake_split -= n; mic_put(pcm, len); return; }
-        size_t first = wake_split;
-        wake_split = 0;
-        if (first) mic_put(pcm, first * 2);
-        lead_in();
-        if (len > first * 2) mic_put((const char *)pcm + first * 2, len - first * 2);
-        return;
-    }
-    mic_put(pcm, len);
 }
 
 static void lead_in(void)
@@ -1187,13 +1177,20 @@ static void pipeline_start(uint64_t from, int source)
      * the setting alone streams as it always did (the lead-in first, the word in the transcript) */
     int wanted = proto->wake_audio_wanted && proto->wake_audio_wanted();
     replay_whole = (wake_in_request || wanted) && from && from == kw_end && kw_begin < kw_end;
-    start_held = replay_whole && wanted && proto->start_wake;
-    wake_split = 0;
+    /* Home Assistant's wake word check (issue #393): it asks for the word only where its Voice Support app verifies
+     * every active wake word (esphome/assist_satellite.py _wake_word_audio_wanted), and the app answers with where the
+     * word ends, which Home Assistant then skips in place of the length told ("the verified boundary replaces the
+     * satellite detection time", voice_support/client.py).  The app also picks one satellite among those that heard
+     * the word, about 0.5 s after the first one's run began: the start held for the word's end (the aligner's 0.5 s
+     * window after it, ~0.6 s on a Dot 3) came after that, and an Echo next to the talker lost every time to a Voice
+     * PE in the next room ("answered_elsewhere").  So the run starts at once, its length the audio up to the engine's
+     * detection (what an ESPHome device tells, the field's meaning), the stream whole from 100 ms ahead of the word,
+     * without the lead-in: inside the word (the engine's end lies 250 ms before to 450 ms after the word's, wakealign.h)
+     * 800 ms of silence would cut it in two for the app's check, and while the app listens it alone says where the
+     * command ends, not Home Assistant's VAD the lead-in was for (issue #80).  Without the app's answer (gone, 2 s
+     * without a verdict) Home Assistant skips the length told: speech to text may hear the word's last sound */
+    int told = replay_whole && wanted && proto->start_wake;
     run_kw_begin = kw_begin;
-    if (start_held) {
-        snprintf(held_phrase, sizeof held_phrase, "%s", core_wake_phrase());
-        snprintf(held_id, sizeof held_id, "%s", core_wake_id());
-    }
     talker_from = 0;
     /* until the first audio (send_mic: up to 0.5 s while the word's tail is looked for), not the last request's: its
      * end ended this one before any audio went out (heard_end in the capture thread) */
@@ -1202,12 +1199,24 @@ static void pipeline_start(uint64_t from, int source)
     run_end = from;
     run_source = source;
     whisper_run();
-    if (!start_held) proto->start();                    /* held: once the word's end is known (the capture thread) */
+    if (told) {
+        uint64_t lead = CAP_RATE / 10, at = kw_begin > lead ? kw_begin - lead : 0;
+        size_t word = (size_t)(from - at);
+        /* whole 10 ms: Home Assistant skips whole chunks only (bytes // 32 ms, then down to 10 ms, default_pipeline.py),
+         * so a word of 572.5 ms left its last 2.5 ms ahead of the command.  The difference comes off the front: a
+         * little more audio before the word */
+        size_t pad = (CAP_RATE / 100 - word % (CAP_RATE / 100)) % (CAP_RATE / 100);
+        if (at >= pad) { at -= pad; word += pad; }
+        replay_from = 0; tx_on = 1; tx_pos = at;
+        talker_from = from;                             /* the command, for micend and the wake sound "auto": the engine's end */
+        LOGT(LOG_REQUESTS, "wake: Home Assistant told the first %zu ms are the wake word, up to its detection\n", word * 1000 / CAP_RATE);
+        proto->start_wake((unsigned)(word * 2), core_wake_phrase(), core_wake_id());
+    } else proto->start();
     atomic_store(&streaming, 1);
     int listen_now = core_local_wake || follow_up;      /* remote wake: a follow-up has no wake word to wait for */
     if (listen_now) req_begin(source ? source : PLUGIN_REQ_FOLLOW_UP);     /* (before the lead-in: it is the request's) */
     else plugin_request_none();                          /* (its texts are no request's until its wake word) */
-    if (listen_now && !start_held) lead_in();  /* ahead of the capture thread's first block: it needs the lock */
+    if (listen_now && !told) lead_in();        /* ahead of the capture thread's first block: it needs the lock */
     listening(listen_now);
     if (listen_now) core_set_state(LISTENING);
 }
@@ -1387,8 +1396,8 @@ static atomic_llong dnd_clear_at;
  * sound setting says: it was asked for.  Again while it runs: longer, and the sound once more.  Lock held or not. */
 #define IDENTIFY_MS 10000
 static atomic_llong identify_until;
-void esphome_mdns_refresh(void);
-void core_mdns_refresh(void) { if (proto == &proto_esphome) esphome_mdns_refresh(); }
+int esphome_mdns_check(void);
+int core_mdns_check(void) { return proto == &proto_esphome ? esphome_mdns_check() : 0; }
 
 int core_ha_peers(uint32_t *addr, int max)
 {
@@ -1439,6 +1448,11 @@ static const char *const call_led[5] = { NULL, "call_outbound_ringing", "call_in
 static const char *const call_names[5] = { "idle", "calling", "ringing", "connected", "answered here, connecting" };
 static void mix_apply(void);
 
+/* A ring or a call is over: when (mono_ms), for a press that comes a moment late (press_ends), and the settings page
+ * ends the login that waited beside it (web_rang).  Called before alarm_on or the call's claim falls.  Any lock */
+static atomic_llong rang_at;
+static void rang_over(void) { atomic_store(&rang_at, mono_ms()); web_rang(); }
+
 void core_call(int who, int st, const char *peer, int outgoing)
 {
     if (st < CALL_IDLE || st > CALL_ANSWERING) return;
@@ -1454,6 +1468,7 @@ void core_call(int who, int st, const char *peer, int outgoing)
     }
     int was = call_was;
     call_was = st;
+    if (st == CALL_IDLE && was != CALL_IDLE) rang_over();       /* (its claim is let go after this) */
     snprintf(call_peer, sizeof call_peer, "%s", st ? peer : "");
     if (st != was) {
         /* a Drop In's other side is an Echo's node; a plugin's is what the plugin says (a number, a name): private */
@@ -1699,6 +1714,11 @@ static void mics_on(void)
     if (state == IDLE) pipeline_start(0, 0); else wake_listen();
 }
 
+/* Whether the other Echos may leave this one out of their rounds (arb.h).  Muted in software it still hears the wake word
+ * while a timer rings, and claims it with priority (wake_heard): left out, the others would answer the "stop" meant for
+ * the ring.  With the hardware latch on the microphones give nothing, ring or not.  Lock held */
+static void arb_mute_tell(void) { arb_muted(buttons_muted() || (soft_mute && !atomic_load(&alarm_on))); }
+
 static void mute_update(int was, int sound)   /* lock held: ring, sound + Home Assistant follow the effective state */
 {
     int now = core_muted();
@@ -1708,6 +1728,7 @@ static void mute_update(int was, int sound)   /* lock held: ring, sound + Home A
     if (now) { wake_ring_clear(); req_ending(PLUGIN_REQEND_MUTED); mics_off(); req_end(); led("-s", "mics-off_on"); }
     else { led("-u", "mics-off_on"); led("-s", "mics-off_end"); mics_on(); }
     if (connected && proto->mute_changed) proto->mute_changed(now);
+    arb_mute_tell();
     ultrasound_mute(now);                               /* its motion comes from the microphones too */
     tell_plugins();
 }
@@ -1748,7 +1769,6 @@ static void mic_stopped(void)
         mic_end.mode = MICEND_OFF;
     }
     wake_auto.state = WAKEAUTO_OFF; wake_auto_armed = 0; wake_auto_quiet = 0;
-    start_held = 0; wake_split = 0;                         /* a run ended before its word's end: never started */
     listening(0);
     req_end();
     afe_done();
@@ -1934,6 +1954,17 @@ static void trigger(int touch, uint64_t from)
                     connected ? "a client is linked, no voice assistant running" : "no Home Assistant link");
             led("-s", "anim_start_error_short");
         }
+    } else if (state == LISTENING && !touch) {
+        /* said again while the request is still open: what follows belongs to it.  The end heard here (micend.h) went on
+         * counting, and one said too softly to count as the talker was answered with that end a moment later.  What
+         * follows such a one is likely as soft: nothing ends here until the talker was heard for 300 ms anew (Home
+         * Assistant's VAD does).  Not when the talker was heard since the word began (it was loud enough, or the command
+         * after it was, by the time a round let it through): a short command may be all there is, and its pause ends it */
+        int soft = (int64_t)mic_end.quiet * (CAP_RATE / 100) >= (int64_t)(mic_end.at - kw_begin);
+        if (mic_end.mode) LOGT(LOG_REQUESTS, "wake word again: the request stays open (talker heard %d ms, quiet for %d ms%s)\n",
+                               mic_end.heard * 10, mic_end.quiet * 10, soft ? "; not heard since the word began, waited for anew" : "");
+        if (soft) mic_end.heard = 0;
+        mic_end.quiet = 0;
     } else if (state == IDLE && !touch && stopped_now()) {
         LOGT(LOG_REQUESTS, "stop: came during the round, nothing started\n");
     } else if (state == IDLE) {
@@ -1987,6 +2018,21 @@ static int stop_is_here(int run)
     return atomic_load(&alarm_on) || state == SPEAKING || (!run && state == THINKING) || (heard_ms && wake_cut_ms >= heard_ms);
 }
 
+/* The keyword's check (stop_keyword) generation: bumped under core_lock by every wake word (on_wake) and every "stop"
+ * or hang-up core_transcript acts on.  A verdict whose generation moved on is dropped (GEN: what it was when the check
+ * began; NULL: unchecked): Home Assistant's transcript can come before it ("stop" after a cut reply: its run cancelled,
+ * then stop_word on an IDLE Echo would have paused the music the cut left playing), and a new wake word would be
+ * judged by a stop of the one before (stop_heard against its heard_ms).  Compared under core_lock, before the
+ * hang-up and again after it (core_call_hangup takes its own locks) */
+static atomic_uint stopchk_gen;
+
+static int stop_stale(const unsigned *gen)                                  /* lock held */
+{
+    if (!gen || atomic_load(&stopchk_gen) == *gen) return 0;
+    LOGT(LOG_REQUESTS, "stop: said, but a wake word or the transcript came since: nothing more done\n");
+    return 1;
+}
+
 /* "Stop", the second keyword of Amazon's wake word models.  The engine reports it only right behind the wake word
  * ("<wake word>, stop"; on its own it is never detected, also not with a changed op.cfg.json: tried).
  * It ends what is making noise and never starts anything:
@@ -2008,25 +2054,33 @@ static int stop_is_here(int run)
  * Nothing of this Echo's to end (no ring, call, reply, THINKING run, nor a run its wake word cut) while another Echo
  * says its timer rings (ringstop.c, issue #161): that ring is told to stop, and the "stop" counts as one that ended
  * something here: the music plays on and the wake word's run is dropped, as after a ring of our own. */
-static void stop_word(void)
+static void stop_word(const unsigned *gen)
 {
     int ended = 0, paused = 0, told = 0;
+    pthread_mutex_lock(&core_lock); int stale = stop_stale(gen); pthread_mutex_unlock(&core_lock);
+    if (stale) return;
     if (core_call_hangup("stop")) ended = 1;                                 /* and the pipeline its wake word opened */
     pthread_mutex_lock(&core_lock);
+    if (stop_stale(gen)) { pthread_mutex_unlock(&core_lock); return; }
     stop_ms = mono_ms();
+    /* own: the run is the one this "stop"'s wake word opened.  The check (stop_keyword) acts up to a second after the
+     * keyword, and Home Assistant's VAD may have ended that run meanwhile: THINKING is then ours to drop (or, with
+     * stop_ends_listening, to end), not an older run the round's winner cancels (trigger), nor something here that
+     * keeps another Echo's ring from being told */
+    int own = state == THINKING && run_source == PLUGIN_REQ_WAKE_WORD && heard_ms && run_began >= heard_ms;
     if (atomic_load(&alarm_on)) { core_alarm_stop("stop"); ended = 1; }     /* and the pipeline its wake word opened, below */
-    else if (!ended && !stop_is_here(0)) {
+    else if (!ended && !stop_is_here(own)) {                              /* own: its THINKING is no reason */
         char who[96];
         /* not by wake_cut_ms: that would take a "stop" transcript within 10 s for one of a cut here (core_transcript) */
         if ((told = ringstop_forward(who, sizeof who))) { LOGT(LOG_REQUESTS, "stop: nothing here, %s rings: told to stop\n", who); ended = 1; }
     }
-    stop_cut = ended || state == SPEAKING || state == THINKING;               /* THINKING: the round's winner cancels it (trigger) */
+    stop_cut = ended || state == SPEAKING || (state == THINKING && !own);     /* THINKING: the round's winner cancels it (trigger) */
     if (state == SPEAKING) {
         LOGT(LOG_REQUESTS, "stop: reply cut\n");
         barge_in = 0;
         wake_sound_drop();
         atomic_store(&flush_playback, 1);
-    } else if (state == LISTENING && (told || mono_ms() - wake_cut_ms < 4000)) {     /* told: the run this wake word opened */
+    } else if ((state == LISTENING || own) && (told || mono_ms() - wake_cut_ms < 4000)) {     /* told: the run this wake word opened */
         LOGT(LOG_REQUESTS, "stop: pipeline dropped\n");
         stop_cut = 1;                       /* a wake word whose round still runs (heard while this listened) opens none */
         wake_sound_drop();
@@ -2039,7 +2093,7 @@ static void stop_word(void)
         if (connected && proto->cancel) quiet_cancel();
         else { req_ending(PLUGIN_REQEND_CANCELLED); barge_in = 0; core_pipeline_finish(); quiet_abort = 1; }
     } else {
-        int quiet = state == LISTENING && stop_ends && stop_heard() && connected && proto->cancel;
+        int quiet = (state == LISTENING || own) && stop_ends && stop_heard() && connected && proto->cancel;
         if (!ended && atomic_load(&music_on) && music_stop()) { paused = 1; LOGT(LOG_REQUESTS, "stop: music paused%s\n", quiet ? "" : ", the pipeline goes on"); }
         if (quiet) {                                            /* as the button: nothing of the run is carried out */
             LOGT(LOG_REQUESTS, "stop: listening ended\n");
@@ -2144,6 +2198,80 @@ static double ring_power(uint64_t a, uint64_t b)    /* mean square over samples 
     return n ? sum / n : 0;
 }
 
+static float ring_db(uint64_t a, uint64_t b) { return 10 * log10f(((float)ring_power(a, b) + 1) / (32768.0f * 32768.0f)); }
+
+/* "<wake word>, stop" is checked before it is acted on (issue #395; stopcheck.h has the measurements): the models also
+ * hear "stop" in commands nobody said it in ("Alexa, lauter" paused the music; over a reply or a ring the wake word had
+ * cut, the request was dropped), and Home Assistant's speech to text is no judge either (it misses the one word over
+ * music, issue #51).  So by the Echo's own signals: the keyword's score (wake_kw_score) under its model's floor is left to
+ * the transcript (core_transcript: a bare "stop" still stops); else the capture thread follows the talker's voice
+ * from the detection on, and only if it ended there ("stop" is one word) is stop_word() run, some 0.3 to 1 s after
+ * the detection (the run goes on meanwhile and the music stays ducked; a reply is already cut by the wake word).  A
+ * voice that goes on is a request: it goes to Home Assistant as any other.
+ * Not checked: a ring of this Echo's own stops at once, as before (the cost of a false one is small, and "<wake word>,
+ * stop the timer" with the voice going on would have left it ringing: Home Assistant forgot the timer, issue #21),
+ * nor does a ringing call's (Drop In, a phone, a plugin's: declined as before);
+ * nor anything with the setting stop_check off (the owner's: every "stop" at once, as before #395).
+ * Nor where the ring is not fed (Home Assistant's wake word: no keyword of ours; a "stop" there is SIGHUP's on the PC).
+ * stopchk_det under core_lock, the rest the capture thread's */
+static atomic_int stop_check = 1;
+static atomic_int stopchk_pending;
+static uint64_t stopchk_det;
+static unsigned stopchk_of, stopchk_run;            /* under core_lock: the pending one's generation; the capture thread's */
+static struct stopcheck stopchk;
+static uint64_t stopchk_at;
+static int stopchk_on;
+
+int core_stop_check(int set) { if (set >= 0) atomic_store(&stop_check, set != 0); return atomic_load(&stop_check); }
+
+/* the keyword, from on_wake (the engine's thread) or SIGHUP on the PC (the capture thread); no lock held.  DET: its
+ * detection on the ring's clock; SCORED, SCORE: the engine's score, if it gives one; MODEL: the model set's id, as
+ * stopcheck_floor knows it ("": the slot's) */
+static void stop_keyword(int slot, uint64_t det, int scored, float score, const char *model)
+{
+    char name[64];
+    pthread_mutex_lock(&core_lock);
+    snprintf(name, sizeof name, "%s", model && model[0] ? model : wake_loaded_id[slot]);
+    int now = !atomic_load(&stop_check) || atomic_load(&alarm_on) || call_was == CALL_RINGING || !core_local_wake;
+    float floor = stopcheck_floor(name);
+    if (!now && scored && score < floor) {
+        LOGT(LOG_REQUESTS, "stop: %s scored it %.2f, under %.2f: not acted on, the transcript decides\n", name, score, floor);
+        pthread_mutex_unlock(&core_lock);
+        return;
+    }
+    if (!now) { stopchk_det = det; stopchk_of = atomic_load(&stopchk_gen); atomic_store(&stopchk_pending, 1); }
+    pthread_mutex_unlock(&core_lock);
+    if (now) stop_word(NULL);
+}
+
+/* capture thread, after ring_put: the voice after a "stop", 20 ms at a time as the ring has it */
+static void stop_check_feed(void)
+{
+    if (atomic_exchange(&stopchk_pending, 0)) {
+        pthread_mutex_lock(&core_lock); uint64_t det = stopchk_det, b = kw_begin; float talker = keyword_db; stopchk_run = stopchk_of; pthread_mutex_unlock(&core_lock);
+        /* the room as the arbitration's score takes it: the half second ending 100 ms before the wake word */
+        uint64_t r0 = b > CAP_RATE * 6 / 10 ? b - CAP_RATE * 6 / 10 : 0, r1 = b > CAP_RATE / 10 ? b - CAP_RATE / 10 : 0;
+        float room = r1 > r0 && (ring_n <= RING_SAMPLES || r0 >= ring_n - RING_SAMPLES) ? ring_db(r0, r1) : -200;
+        if (ring_n > RING_SAMPLES && det < ring_n - RING_SAMPLES) det = ring_n - RING_SAMPLES;
+        stopcheck_start(&stopchk, det, talker, room);
+        stopchk_at = det; stopchk_on = 1;
+    }
+    while (stopchk_on && stopchk_at + STOPCHECK_FRAME <= ring_n) {
+        uint64_t a = stopchk_at;
+        int r = stopcheck_frame(&stopchk, a, STOPCHECK_FRAME, ring_db(a, a + STOPCHECK_FRAME), ring_speech(a, a + STOPCHECK_FRAME));
+        stopchk_at += STOPCHECK_FRAME;
+        if (r == STOPCHECK_WAIT) continue;
+        stopchk_on = 0;
+        /* the levels: what the voice was told from by (the talker 1: not known; the room -200: not known) */
+        if (r == STOPCHECK_YES) {
+            LOGT(LOG_REQUESTS, "stop: the voice ended %d ms after it: said (talker %.0f dBFS, room %.0f)\n",
+                 (int)((stopchk.voice_end - stopchk.det) * 1000 / CAP_RATE), stopchk.talker_db, stopchk.floor_db);
+            stop_word(&stopchk_run);
+        } else LOGT(LOG_REQUESTS, "stop: the voice went on past %d ms: a request, not a stop (talker %.0f dBFS, room %.0f)\n",
+                    STOPCHECK_END_MS, stopchk.talker_db, stopchk.floor_db);
+    }
+}
+
 /* Signal to noise of the wake word in dB x 100: the keyword against the half second before it (ending 100 ms ahead, so
  * that an early "begin" does not count the word as noise).  On the processed stream after beamforming, AEC and gain
  * control, the absolute level says less than how far the voice stands out of the room: the Echo the talker is close to
@@ -2155,6 +2283,7 @@ static double ring_power(uint64_t a, uint64_t b)    /* mean square over samples 
  * #77), so on a thread of its own (afe_thread).  Their ratio in dB x 100 is a signal to noise like our own score below,
  * so Echos without it (older builds, other front ends) still compare.  Reading it also puts the front end into its
  * utterance state and starts its diagnostics (FINDINGS.md "Listening mode"): afe_done() ends both.  0: not available. */
+static atomic_int afe_playing;                      /* our own sound was on at the wake word the reading is for */
 static int afe_score(long ts, long te, int *score)  /* afe_thread */
 {
     char buf[512]; const char *v, *a; long long t0 = mono_ms();
@@ -2162,8 +2291,9 @@ static int afe_score(long ts, long te, int *score)  /* afe_thread */
     if (!(v = strstr(buf, "\"voiceEnergy\":")) || !(a = strstr(buf, "\"ambientEnergy\":"))) return 0;
     atomic_store(&afe_asked, 1);
     double voice = atof(strchr(v, ':') + 1), ambient = atof(strchr(a, ':') + 1);
-    *score = (int)lround(1000 * log10((voice + 1) / (ambient + 1)));
+    int heard; *score = scorebias_score(SB_AFE, voice, ambient, atomic_load(&afe_playing), &heard);
     LOGT(LOG_REQUESTS, "wake: front end: voice energy %.0f, ambient %.0f (%lld ms)\n", voice, ambient, mono_ms() - t0);
+    if (*score != heard) LOGT(LOG_ARBITRATION, "wake: score %d with this Echo's own sound taken out (%d as heard)\n", *score, heard);
     return 1;
 }
 
@@ -2175,7 +2305,9 @@ static int wake_score(uint64_t begin, uint64_t end, int simulated)
     uint64_t ne = begin > gap ? begin - gap : 0, nb = ne > len ? ne - len : 0;
     double w = ring_power(begin, end), n = ring_power(nb, ne), fs = 32768.0 * 32768.0;
     LOGT(LOG_REQUESTS, "wake: level %.1f dBFS over noise %.1f dBFS\n", 10 * log10((w + 1) / fs), 10 * log10((n + 1) / fs));
-    return (int)lround(1000 * log10((w + 1) / (n + 1)));
+    int heard, score = scorebias_score(SB_RING, w, n, own_playing(), &heard);
+    if (score != heard) LOGT(LOG_ARBITRATION, "wake: score %d from the mic stream with this Echo's own sound taken out (%d as heard)\n", score, heard);
+    return score;
 }
 
 /* The front end's reading, off the capture thread (issue #77).  On it, the capture stood still for as long as the
@@ -2209,6 +2341,7 @@ static int afe_start(int simulated)                 /* capture thread: 1 = a rea
     if (atomic_load(&afe_busy)) { fprintf(stderr, "wake: the front end's last reading still runs, none for this wake word\n"); return 0; }
     /* SIGUSR1's wake word has no place on the front end's clock; on the PC HASSMIC_FAKE_AFE plays one (audio_file.c) */
     if ((simulated && !getenv("HASSMIC_FAKE_AFE")) || !wake_afe_times(&afe_ts, &afe_te)) return 0;
+    atomic_store(&afe_playing, own_playing());      /* as the room before the word had it, not as the reading finds it */
     atomic_store(&afe_busy, 1);
     if (pthread_create(&t, NULL, afe_thread, NULL)) { atomic_store(&afe_busy, 0); return 0; }
     pthread_detach(t);
@@ -2870,13 +3003,17 @@ static void on_wake(int slot, const char *keyword, uint64_t begin, uint64_t end)
     }
     /* "stop" comes from the decoder that heard its wake word just before; another one on the same model set (one
      * multi-keyword en-US set in both slots) is awake too, and its "stop" would stop twice */
-    if (!strcasecmp(keyword, "STOP")) { if (slot == atomic_load(&wake_slot_heard)) stop_word(); return; }
+    if (!strcasecmp(keyword, "STOP")) {
+        float score; int scored = wake_kw_score(slot, &score);
+        if (slot == atomic_load(&wake_slot_heard)) stop_keyword(slot, end, scored, score, NULL);    /* END: Pryon's detection */
+        return;
+    }
     wake_clip(WAKECLIP_DETECTED, slot, end);
     wake_tell("detected");
     last_wake_ms = mono_ms();
     atomic_store(&wake_slot_heard, slot);
     { float db = 10 * log10f((ring_power(begin, end) + 1) / (32768.0f * 32768.0f));     /* the talker's level, for the gain */
-      pthread_mutex_lock(&core_lock); keyword_db = db; heard_ms = last_wake_ms; kw_begin = begin; kw_end = end; kw_slot = slot; snprintf(wake_phrase, sizeof wake_phrase, "%s", wake_loaded[slot]); pthread_mutex_unlock(&core_lock); }
+      pthread_mutex_lock(&core_lock); atomic_fetch_add(&stopchk_gen, 1); keyword_db = db; heard_ms = last_wake_ms; kw_begin = begin; kw_end = end; kw_slot = slot; snprintf(wake_phrase, sizeof wake_phrase, "%s", wake_loaded[slot]); pthread_mutex_unlock(&core_lock); }
     if (!arb_running()) { trigger(0, end); return; }
     pthread_mutex_lock(&core_lock); det_begin = begin; det_end = end; pthread_mutex_unlock(&core_lock);
     atomic_store(&det_pending, 1);                  /* the ring is the capture thread's */
@@ -3000,13 +3137,15 @@ static void *playback_thread(void *arg)
         pthread_mutex_unlock(&q_lock);
 
         if (atomic_load(&flush_playback) && it->kind != Q_STOP) {
-            if (open) { play_close(0); open = 0; }
+            if (open) { play_close(PLAY_CUT); open = 0; }
             free(it);
             continue;
         }
         switch (it->kind) {
         case Q_START:
-            if (open) play_close(1);        /* e.g. announcement chime followed by the message */
+            if (open) play_close(PLAY_NEXT);        /* e.g. announcement chime followed by the message */
+            open = 0;
+            if (atomic_load(&flush_playback)) break;        /* cut during the chime: the message is not opened */
             tts_kind(it->media);            /* the TTS stream's volume for what comes now */
             play_media = it->media; play_rate = it->rate; play_ch = it->ch; play_t0 = 0; play_frames = 0;
             open = play_open(it->rate, it->ch) == 0;
@@ -3031,10 +3170,10 @@ static void *playback_thread(void *arg)
                 musiclight_feed((const int16_t *)it->data, frames, play_ch, play_rate, q * 1000);
                 play_frames += (long long)frames;
             }
-            if (open && play_write(it->data, it->len) < 0) { play_close(0); open = 0; }
+            if (open && play_write(it->data, it->len) < 0) { play_close(PLAY_CUT); open = 0; }
             break;
         case Q_STOP:
-            if (open) { play_close(1); open = 0; }
+            if (open) { play_close(PLAY_OUT); open = 0; }
             atomic_store(&tts_on, 0); playback_hint();
             pthread_mutex_lock(&core_lock);
             atomic_store(&flush_playback, 0);       /* under the lock: a wake word between would cut the next reply */
@@ -3083,11 +3222,13 @@ static long long mono_ms(void);
  * the ring time (setting timer_ring, 0 = until stopped).  Home Assistant keeps several timers per satellite and forgets each as it finishes
  * (intent/timers.py pops it before the finished event), so a cancel never names a ringing one: it is for a timer that
  * still runs, and must not silence the others.  One ring for all of them; each new one gives the ring its full time
- * again; one press stops them all (the Echo cannot ask which).  Home Assistant sees "Timer ringing" and their names. */
+ * again; one press stops them all (the Echo cannot ask which).  The ring time begins with the sound, which waits for a
+ * request or a reply but not for media (run_open).  Home Assistant sees "Timer ringing" and their names. */
 #define RINGING_MAX 4
 static struct { char id[40], name[64]; } ringing[RINGING_MAX];  /* lock held: in the order they finished */
 static int nringing, timer_ring_s = 60, timer_stop_any;         /* lock held */
-static atomic_llong alarm_until;                                /* mono_ms the ring ends; LLONG_MAX: until stopped */
+static atomic_llong alarm_until;                                /* mono_ms the ring ends; LLONG_MAX: until stopped, or not heard yet */
+static atomic_llong ring_due;                                   /* ms: the ring time of a timer not heard yet, 0: none (ring_heard) */
 /* What rings (issue #63): stock's timer tone (the default, where the firmware has it: core_timer_sound_default), its
  * alarm tone, the built-in blip, or one uploaded on the page; set with the lock, read by the earcon thread.  The
  * page's "Play" (preview) rings it once, PREVIEW_MS at most */
@@ -3204,6 +3345,7 @@ static void timers_prune(void)          /* lock held */
 
 static void alarm_set(int on)          /* lock held */
 {
+    if (!on && atomic_load(&alarm_on)) rang_over();
     if (atomic_exchange(&alarm_on, on) == on) return;
     /* Stock's own (PuffinApp UXEventArbitrator::onAlertStateChange): "ready-timer" for timers and reminders from the
      * alert's start until it stops, layer 3, so listening and replies show over it and it comes back after them.
@@ -3212,6 +3354,7 @@ static void alarm_set(int on)          /* lock held */
     if (on) wake_ring_clear();
     led(on ? "-s" : "-u", "ready-timer");
     playback_hint();
+    arb_mute_tell();                    /* before the ring's messages: muted, we take part while it rings */
     ringstop_ringing(on);               /* the other Echos may end it (timer_stop_from_others, issue #161) */
 }
 
@@ -3225,7 +3368,8 @@ void core_timer_finished(const char *id, const char *name, unsigned total)
     if (i == nringing) nringing++;
     snprintf(ringing[i].id, sizeof ringing[i].id, "%s", id);
     timer_label(ringing[i].name, sizeof ringing[i].name, name, total);   /* never blank while it rings */
-    atomic_store(&alarm_until, timer_ring_s ? mono_ms() + timer_ring_s * 1000LL : LLONG_MAX);
+    atomic_store(&alarm_until, LLONG_MAX);
+    atomic_store(&ring_due, timer_ring_s * 1000LL);
     log_private("alarm: %s rings (%d ringing)", ringing[i].name, nringing);       /* (a timer's name, as it was said) */
     alarm_set(1);
     screen_timers_changed();
@@ -3348,6 +3492,7 @@ int core_transcript(const char *text)
     if (call_claimed()) {
         if (said(w, stops, sizeof stops / sizeof *stops) || said(w, hangups, sizeof hangups / sizeof *hangups)) {
             core_call_hangup("said hang up");
+            atomic_fetch_add(&stopchk_gen, 1);              /* the keyword's check, if one runs, has nothing left to do */
             req_ending(PLUGIN_REQEND_CANCELLED);
             if (connected && proto->cancel) { barge_in = 0; atomic_store(&streaming, 0); proto->cancel(); quiet_abort = 1; }
             core_pipeline_finish();
@@ -3394,6 +3539,7 @@ int core_transcript(const char *text)
         if (!hit || !(cut || told || music_stop() || (music_stopped_ms && mono_ms() - music_stopped_ms < 10000))) return 0;
         LOGT(LOG_REQUESTS, "said stop: %s, run cancelled\n", cut ? "what the wake word cut stays ended" : told ? "a ring elsewhere stopped" : "music paused");
     }
+    atomic_fetch_add(&stopchk_gen, 1);                      /* the keyword's check, if one runs, has nothing left to do */
     req_ending(PLUGIN_REQEND_CANCELLED);
     if (connected && proto->cancel) { barge_in = 0; atomic_store(&streaming, 0); proto->cancel(); quiet_abort = 1; }
     core_pipeline_finish();
@@ -3573,12 +3719,21 @@ static short *scaled(const short *pcm, size_t n, int q16)
 
 static int ring_sound;
 static int ring_go(void) { return atomic_load(&call_ring) == ring_sound && !atomic_load(&sounds_pending); }
+/* The ring time begins as the ring is heard: a timer that ends while a pipeline (or a call's ring) keeps its sound back
+ * would run out unheard */
+static void ring_heard(void)
+{
+    long long ms = atomic_exchange(&ring_due, 0);
+    if (ms) atomic_store(&alarm_until, mono_ms() + ms);
+}
 /* a timer's sound plays on until it is stopped or rings out, and gives way to a pipeline (speech to text must hear the
  * user, not the ring), our other sounds and a Drop In's ring; then it starts again from the top */
 static int alarm_go(void)
 {
-    return atomic_load(&alarm_on) && mono_ms() <= atomic_load(&alarm_until) && !atomic_load(&busy) && !atomic_load(&sounds_pending)
-           && atomic_load(&call_ring) < 0;
+    if (!atomic_load(&alarm_on) || mono_ms() > atomic_load(&alarm_until) || atomic_load(&run_busy) || atomic_load(&sounds_pending)
+        || atomic_load(&call_ring) >= 0) return 0;
+    ring_heard();                       /* here, not once a round: a timer that ends under another's ring is heard at once */
+    return 1;
 }
 static int preview_go(void)
 {
@@ -3652,13 +3807,16 @@ static void *earcon_thread(void *arg)
                 pthread_mutex_lock(&core_lock);
                 if (mono_ms() > atomic_load(&alarm_until)) core_alarm_stop("rang out");     /* not a timer that just came */
                 pthread_mutex_unlock(&core_lock);
-            } else if (!atomic_load(&busy)) {
+            } else if (!atomic_load(pv ? &busy : &run_busy)) {
                 int ts = atomic_load(&timer_sound); const short *pcm = beep; size_t n = N; unsigned rate = RATE;
                 if (ts != TIMER_SOUND_BEEP && !sound_get(timer_sounds[ts], &pcm, &n, &rate)) { pcm = beep; n = N; rate = RATE; }  /* gone: the blip */
                 short *quiet = scaled(pcm, n, atomic_load(&timers_q16));
                 if (pv) { atomic_store(&preview_until, mono_ms() + PREVIEW_MS); atomic_store(&earcon_sounding, 1); sound_start(); }
-                if (pcm != beep) play_earcon_while(quiet ? quiet : pcm, n, rate, pv ? preview_go : alarm_go);
-                else for (int k = 0; k < 3; k++) play_earcon(quiet ? quiet : beep, N, RATE);
+                if (pcm != beep) {
+                    play_earcon_while(quiet ? quiet : pcm, n, rate, pv ? preview_go : alarm_go);
+                    if (!pv) alarm_go();        /* no stream to be had: it never asked, and the ring would have no end */
+                }
+                else { if (!pv) ring_heard(); for (int k = 0; k < 3; k++) play_earcon(quiet ? quiet : beep, N, RATE); }
                 free(quiet);
                 if (pv) { sound_over(); atomic_store(&earcon_heard_until, mono_ms() + 250); atomic_store(&earcon_sounding, 0); }
                 else if (pcm == beep) usleep(800000);
@@ -3760,6 +3918,18 @@ static void button_event(int key, int hold)     /* any thread but the lock's hol
     plugin_button(key, hold);
 }
 
+/* A ring or a call that ended without the press (rang out, cancelled, "stop", the other side hung up): whoever was
+ * about to end it presses a moment late, and buttons.c tells a single press MULTI_MS late with multi_press on.
+ * rang_over stamps the end before the flags fall, and they are read before the stamp here: no press sees neither.
+ * 1: the press ends what rings or runs, 0: nothing does, 2: it comes right after such an end */
+#define RANG_MS 2000
+static int press_ends(void)
+{
+    if (atomic_load(&alarm_on) || call_claimed() != CALL_NOBODY) return 1;
+    long long t = atomic_load(&rang_at);
+    return t && mono_ms() - t < RANG_MS ? 2 : 0;
+}
+
 /* Action button: stop a ringing timer; else cancel a running pipeline; else pause what plays (Bluetooth device first,
  * then Sendspin), or resume what the button paused; else talk.  A ring goes before the music, as for "<wake word>,
  * stop" (stop_word): with music playing the press used to pause it and leave the timer ringing.  Home Assistant hears
@@ -3776,8 +3946,11 @@ static void button_event(int key, int hold)     /* any thread but the lock's hol
  * minute switch the Wi-Fi once (improv.c's header, docs/SECURITY.md) */
 static void on_action(void)
 {
-    if (web_approve()) return;                          /* a login, adb or a plugin's install of the settings page waited for this press */
-    if (improv_authorize()) return;                     /* a phone setting up the network did */
+    /* A timer or an alarm that rings and a call are what a press at the Echo ends, and what whoever presses came for:
+     * that press is no wait's (web.c web_approve has why: whoever can make the Echo ring got in with it) */
+    int ends = press_ends();
+    if (web_approve(ends)) return;                      /* a login, adb or a plugin's install of the settings page waited for this press */
+    if (!ends && improv_authorize()) return;            /* a phone setting up the network did */
     button_event(BUTTON_ACTION, 0);
     if (core_call_button()) return;                     /* a call rang (answered) or ran (ended): Drop In's, a plugin's */
     pthread_mutex_lock(&core_lock);
@@ -3794,7 +3967,8 @@ static void on_action(void)
 static void on_multi(int n)
 {
     int dir = n == 2 ? 1 : -1;
-    if (web_approve() || improv_authorize()) return;    /* a login or a phone's setup waited for a press: these were it */
+    int ends = press_ends();
+    if (ends != 1 && (web_approve(ends) || (!ends && improv_authorize()))) return;    /* a login or a phone's setup waited for a press: these were it */
     pthread_mutex_lock(&core_lock);
     int busy = state == LISTENING || state == THINKING;
     pthread_mutex_unlock(&core_lock);
@@ -3814,7 +3988,9 @@ static int on_held(long long down_ms) { return web_hold(down_ms); }
 
 /* Action button held: at 5 s the ring warns, at 10 s everything is forgotten (core_reset).  acebuttond still sees the
  * button: its 5 s hold starts Amazon's setup, whose services are stopped (nothing happens, checked: PLAN.md), and its
- * 21 s hold is Amazon's factory reset, which the reset here comes long before. */
+ * 21 s hold is Amazon's factory reset, which the reset here comes long before.  With the setting button_reset off
+ * (issue #429) none of this comes (buttons.c), and nothing would come before Amazon's: root stops what carries that
+ * one out (main.sh stock_reset). */
 static void on_hold(int stage)
 {
     if (stage == 1) { led("-s", "factory-reset"); fprintf(stderr, "action button held 5 s: reset at 10 s\n"); }
@@ -3882,13 +4058,14 @@ static int vol_split;                        /* under lock */
  * bottom half and 20 in the top, and its 31 indices take 3 or 4 of our points each, so a slider moved by a point
  * often does nothing (45, 46 and 47 all play index 14); the Dot 2's gains 1 dB from 60 to 70 and 10 from 90 to 100
  * (volcurve.c).  On, each point is the same number of dB (EVEN_FLOOR_DB at 1 up to 0 dB at 100: 5 dB a press of the
- * keys; 0 silent): the mixer (the Show's index) goes to the lowest point of the measured curve at least that loud
- * (board_vol_at, so what it plays there is what was measured) and our PCM takes off the rest, at most the gap
- * between two points (8.8 dB at the Show's bottom, 10 at the Dot's top).  That costs nothing on these Echos: their
- * outputs are 16-bit (the Show's primary output is AUDIO_FORMAT_PCM_16_BIT at 48 kHz), and turning 16-bit audio down
- * before the mixer rounds at the same -96 dBFS floor the output's own quantisation has.  So MainVolume is not the
- * volume here either, as with separate volumes (stream_owns_volume).  A Bluetooth speaker with absolute volume sets
- * its own loudness from the number, as before.  On by default; off gives stock's curve back. */
+ * keys at their default step; 0 silent): the mixer (the Show's index) goes to the lowest point of the measured curve
+ * at least that loud (board_vol_at, so what it plays there is what was measured) and our PCM takes off the rest, at
+ * most the gap between two points (8.8 dB at the Show's bottom, 10 at the Dot's top).  That costs nothing on these
+ * Echos: their outputs are 16-bit (the Show's primary output is AUDIO_FORMAT_PCM_16_BIT at 48 kHz), and turning
+ * 16-bit audio down before the mixer rounds at the same -96 dBFS floor the output's own quantisation has.  So
+ * MainVolume is not the volume here either, as with separate volumes (stream_owns_volume).  A Bluetooth speaker
+ * with absolute volume sets its own loudness from the number, as before.  On by default; off gives stock's curve
+ * back. */
 static int vol_even = 1;                     /* under lock; on by default */
 #define EVEN_FLOOR_DB (-50.0f)
 static struct { int level, linked, offset; } kinds[VOL_KINDS] = { { 40, 0, 0 }, { 40, 0, 0 }, { 40, 0, 0 }, { 40, 1, 0 } };   /* under lock */
@@ -3967,7 +4144,7 @@ static void tts_kind(int media)              /* the playback thread, at each sta
 {
     pthread_mutex_lock(&core_lock);
     tts_media = media;
-    speak_media = media; duck_busy(state != IDLE && !(state == SPEAKING && media));    /* duck.c: media is no run */
+    speak_media = media; atomic_store(&run_busy, run_open()); duck_busy(run_open());     /* duck.c: media is no run */
     mix_apply();
     pthread_mutex_unlock(&core_lock);
 }
@@ -4073,11 +4250,23 @@ void core_speaker_volume(int pct)
     if (vol_split && loudest() != pct) LOGT(LOG_MUSIC, "volume: the speaker back at %d, the loudest\n", loudest());
 }
 
+/* What a press of a volume button moves (setting volume_button_step): 10 points by default, from the nearest multiple of
+ * the step, so that a volume set elsewhere is back on the round numbers after one press.  core_lock held */
+static int vol_step = 10;
+
+int core_volume_step(int set)
+{
+    if (set >= 1 && set <= VOL_STEP_MAX) vol_step = set;
+    return vol_step;
+}
+
+static int stepped_volume(int v, int dir) { return clamp100((v + vol_step / 2) / vol_step * vol_step + dir * vol_step); }
+
 /* lock held: a kind's own volume from the keys, a step as the main one's; the ring shows it (replies in cyan) */
 static void level_step(int k, int dir)
 {
     static const char *const what[VOL_KINDS] = { "assistant", "sounds", "timers", "calls" };
-    int v = kinds[k].level = clamp100((kinds[k].level + 5) / 10 * 10 + dir * 10);
+    int v = kinds[k].level = stepped_volume(kinds[k].level, dir);
     mix_apply();
     volume_led(v, k == VOL_ASSISTANT);
     LOGT(LOG_MUSIC, "volume: %s %d\n", what[k], v);
@@ -4231,8 +4420,9 @@ static void live_names_check(void)
     gen = g; had = h;
 }
 
-/* Root installed the ring's set again (designs applied on the settings page) and restarted ledcontroller, which starts
- * with auto brightness on: a fixed level once more, and Home Assistant's light listed anew if it came or went */
+/* Root installed the ring's set again (designs applied on the settings page) and restarted ledcontroller, or that ended
+ * and was started again (ring.c level_check).  It starts with auto brightness on: a fixed level once more, and Home
+ * Assistant's light listed anew if it came or went */
 static void ring_reloaded(int custom_changed)
 {
     pthread_mutex_lock(&core_lock);
@@ -4291,15 +4481,21 @@ static float lux_tcs3400(const char *dir)
         snprintf(p, sizeof p, "%s/%s/name", dir, e->d_name);
         if ((f = fopen(p, "r"))) { if (fgets(n, sizeof n, f)) n[strcspn(n, "\n")] = 0; fclose(f); }
         if (strcmp(n, "tcs3400_als")) continue;
-        static const char *const ch[] = { "als_red", "als_green", "als_blue", "als_clear", "als_itime", "als_gain" };
-        double v[6]; int ok = 1;
-        for (int i = 0; i < 6 && ok; i++) {
-            snprintf(p, sizeof p, "%s/%s/%s", dir, e->d_name, ch[i]);
-            ok = (f = fopen(p, "r")) && fscanf(f, "%lf", &v[i]) == 1;       /* "64 (auto)": the number first */
-            if (f) fclose(f);
+        /* gain, time, clear, the colours, then clear, gain, time again (lux.h lux_tcs3400_checked): a reading torn by
+         * the auto gain or a new cycle is read again, at most 3 times a second; a clipped one is none */
+        static const char *const ch[] = { "als_gain", "als_itime", "als_clear", "als_red", "als_green", "als_blue",
+                                          "als_clear", "als_gain", "als_itime" };
+        for (int tries = 0; tries < 3; tries++) {
+            double v[9]; int ok = 1;
+            for (int i = 0; i < 9 && ok; i++) {
+                snprintf(p, sizeof p, "%s/%s/%s", dir, e->d_name, ch[i]);
+                ok = (f = fopen(p, "r")) && fscanf(f, "%lf", &v[i]) == 1;   /* "64 (auto)": the number first */
+                if (f) fclose(f);
+            }
+            if (!ok) break;
+            lux = lux_tcs3400_checked(v[3], v[4], v[5], v[2], v[6], v[1], v[8], v[0], v[7]);
+            if (lux != LUX_TORN) break;
         }
-        if (!ok) break;
-        lux = lux_tcs3400_calc(v[0], v[1], v[2], v[3], v[4], v[5]);
         if (lux < 0) lux = NAN;
         break;
     }
@@ -4441,9 +4637,9 @@ static void on_volume(int dir)
     int k = !vol_split ? -1 : atomic_load(&in_call) ? VOL_CALLS : atomic_load(&tts_on) && !tts_media ? VOL_ASSISTANT
           : atomic_load(&alarm_on) ? VOL_TIMERS : -1;
     if (k >= 0 && !kinds[k].linked) level_step(k, dir);
-    else core_set_volume((core_volume() + 5) / 10 * 10 + dir * 10);
+    else core_set_volume(stepped_volume(core_volume(), dir));
     int now = k >= 0 ? kind_volume(k) : core_volume();         /* linked: the music moved, the kind with it */
-    /* at 0 the lowest step's, so a press is still heard where another kind keeps the speaker up (separate volumes;
+    /* at 0 as at 10, so a press is still heard where another kind keeps the speaker up (separate volumes;
      * above the loudest, scaled() leaves it at full) */
     atomic_store(&click_q16, (int)lroundf(mix_gain(now > 0 ? now : 10) * 65536));
     sound_request(SND_VOLUME);
@@ -4579,6 +4775,7 @@ static void *selftest_thread(void *arg)
 static void wake_loaded_set(void)
 {
     for (int s = 0; s < WAKE_SLOTS; s++) snprintf(wake_loaded[s], sizeof wake_loaded[s], "%s", s < n_act ? wake_words[wake_act[s]].name : "");
+    for (int s = 0; s < WAKE_SLOTS; s++) snprintf(wake_loaded_id[s], sizeof wake_loaded_id[s], "%s", s < n_act ? wake_words[wake_act[s]].id : "");
 }
 
 /* a model replaced from the page is swapped in by two renames (mww_store.c): once more before giving it up */
@@ -4705,7 +4902,12 @@ static void *capture_thread(void *arg)
               wake_clip(WAKECLIP_DETECTED, 0, e);
               wake_heard(b, e, 1);
           } }
-        if (atomic_exchange(&stop_pending, 0)) stop_word();        /* SIGHUP: the "stop" keyword, for tests on the PC */
+        if (atomic_exchange(&stop_pending, 0)) {                   /* SIGHUP: the "stop" keyword, for tests on the PC */
+            /* detected 128 ms ago, as Pryon's wake word; HASSMIC_FAKE_STOP="<score> <model>": the score its engine gave */
+            uint64_t lag = CAP_RATE * 128 / 1000; const char *f = getenv("HASSMIC_FAKE_STOP");
+            char model[64] = ""; float score = 0; int scored = f && sscanf(f, "%f %63s", &score, model) >= 1;
+            stop_keyword(0, ring_n > lag ? ring_n - lag : 0, scored, score, model);
+        }
         if (n == 0) continue;
         atomic_fetch_add(&cap_bytes, n);
         tx_credit_ns += (long long)(n / 2) * 1000000000LL / CAP_RATE / 2;     /* tx_pump's share: half of this block */
@@ -4726,7 +4928,7 @@ static void *capture_thread(void *arg)
         if (dump) fwrite(pcm, 1, n, dump);
 
         if (core_local_wake && atomic_exchange(&wake_switch, 0)) wake_load();     /* another wake word, engine or model */
-        if (core_local_wake) { ring_put(pcm, n / 2); wake_feed(pcm, n / 2); wakeclip_feed(ring, RING_SAMPLES, ring_n); }
+        if (core_local_wake) { ring_put(pcm, n / 2); wake_feed(pcm, n / 2); wakeclip_feed(ring, RING_SAMPLES, ring_n); stop_check_feed(); }
         if (atomic_load(&sound_want) != sound_running) {           /* Home Assistant switched sound detection */
             if (!sound_running) {
                 const char *types[SOUND_MAP]; for (int i = 0; i < SOUND_MAP; i++) types[i] = sound_map[i].amazon;
@@ -4770,18 +4972,6 @@ static void *capture_thread(void *arg)
                             LOGT(LOG_REQUESTS, "wake: the wake word sent too, from %llu ms before its end (the command from %+lld ms after it)\n",
                                     (unsigned long long)((replay_from - (uint64_t)from) * 1000 / CAP_RATE),
                                     ((long long)talker_from - (long long)replay_from) * 1000 / CAP_RATE);
-                            if (start_held) {           /* the start, with the word's length; the lead-in after the word */
-                                size_t word = talker_from > (uint64_t)from ? (size_t)(talker_from - (uint64_t)from) : 0;
-                                /* whole 10 ms: Home Assistant skips whole chunks only (bytes // 32 ms, then down to
-                                 * 10 ms, default_pipeline.py), so a word of 572.5 ms left its last 2.5 ms ahead of the
-                                 * lead-in.  The difference comes off the front: a little more audio before the word */
-                                size_t pad = word ? (CAP_RATE / 100 - word % (CAP_RATE / 100)) % (CAP_RATE / 100) : 0;
-                                if ((uint64_t)from >= pad) { from -= (int64_t)pad; word += pad; }
-                                start_held = 0;
-                                LOGT(LOG_REQUESTS, "wake: Home Assistant told the first %zu ms are the wake word\n", word * 1000 / CAP_RATE);
-                                proto->start_wake((unsigned)(word * 2), held_phrase, held_id);
-                                if (word) wake_split = word; else lead_in();
-                            }
                         }
                         tx_on = 1; tx_pos = (uint64_t)from; replay_from = 0; tx_pump(n / 2);
                     }
@@ -4845,7 +5035,7 @@ static void *capture_thread(void *arg)
         }
 
         pthread_mutex_lock(&core_lock);
-        if ((state == LISTENING || state == THINKING) && time(NULL) - state_since > PIPELINE_TIMEOUT) {
+        if ((state == LISTENING || state == THINKING) && mono_ms() - state_since > PIPELINE_TIMEOUT * 1000LL) {
             fprintf(stderr, "pipeline timeout\n");
             req_ending(PLUGIN_REQEND_TIMEOUT);
             core_pipeline_finish();
@@ -4970,7 +5160,7 @@ int main(int argc, char **argv)
                                                      * an NTP server's: sntp.c, unauthenticated) */
     sources_load();                                 /* the owner's servers and keys (Sources): before the plugins and updates */
     signal(SIGPIPE, SIG_IGN); signal(SIGCHLD, SIG_IGN); signal(SIGUSR1, on_usr1); signal(SIGUSR2, on_usr2); signal(SIGHUP, on_hup); signal(SIGTTIN, on_ttin); signal(SIGTTOU, on_ttou); signal(SIGWINCH, on_winch); signal(SIGURG, on_urg);
-    if (access("/system/bin/ledctrl", X_OK)) use_led = 0;
+    if (access("/system/bin/ledctrl", X_OK) && !getenv("HASSMIC_FAKE_LED")) use_led = 0;
     ledq_start(use_led ? "/system/bin/ledctrl" : NULL, getenv("HASSMIC_FAKE_LED"), child_ids, LEDQ_TIMEOUT_MS);
     { char rows[8];                                 /* the band's height before it starts (a preset's too): else the
                                                      * default 10 px came up first, and with "Light band" 0 the apps were
@@ -5091,6 +5281,7 @@ int main(int argc, char **argv)
     if (ota_port) ota_start(ota_port);
     sntp_start();                       /* before the settings: "internet_time" switched on by them pokes its thread */
     wakeclip_start();                                   /* its folder tidied before its setting can switch it on */
+    { char p[512]; state_file(p, sizeof p, "score_quiet"); scorebias_load(p); }    /* the quiet rooms (scorebias.h) */
     pthread_mutex_lock(&core_lock); core_timer_sound_default(); settings_load(); settings_preset(); pthread_mutex_unlock(&core_lock);    /* whatever the protocol */
     pthread_mutex_lock(&core_lock); core_volume(); tell_plugins(); pthread_mutex_unlock(&core_lock);      /* what plugins are told at their READY (plugin.c) */
     ringlive_begin();                   /* the mute and the Echo's own patterns known: what the last run left lit, dark */

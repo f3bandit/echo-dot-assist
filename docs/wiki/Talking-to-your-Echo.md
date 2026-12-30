@@ -129,17 +129,22 @@ word sent too, from 670 ms before its end`.
 
 Nothing to set. From Home Assistant 2026.12, with its next-generation voice preview switched on and a wake word its
 Voice support app can check, Home Assistant asks the Echo for the wake word's audio as well. The Echo then sends the
-request from just before the wake word and tells Home Assistant how much of it is the word. Home Assistant checks the
-word, leaves it out of speech-to-text, and gets your command as usual.
+request from just before the wake word, as soon as it hears the word, and tells Home Assistant how much of it came
+before the moment it heard it. Home Assistant checks the word, finds where it ends, leaves it out of speech-to-text,
+and gets your command as usual.
 
-- The request starts a moment later (up to about half a second, while the Echo finds the word's end). Nothing you
-  say is lost: the audio is held and sent at once.
+- Where several devices heard the word, Home Assistant answers on the one that heard it best. The Echo starts the
+  request at once so that it is among them: until 18 December 2026 it started up to half a second later, and Home
+  Assistant had already picked another device, often one in another room.
 - If Home Assistant does not accept the word, the Echo stops quietly, as when nothing was said. The "Wake word"
   event (see [Wake word events](In-Home-Assistant.md#wake-word-events)) says `rejected`.
+- If the Voice support app stops while you are speaking, Home Assistant stops asking for the wake word's audio, and
+  the request you are making ends quietly; say it again. Until 20 December 2026 the ring showed listening for half a
+  minute instead, and the next request was lost too.
 - Anything in Home Assistant that listens to the request's audio before speech-to-text (speaker recognition, for
   example) hears the wake word too.
 - With **Requests and wake words in detail** on, the log says `wake: Home Assistant told the first 580 ms are the
-  wake word`.
+  wake word, up to its detection`.
 
 ## When a request ends
 
@@ -161,6 +166,9 @@ speech detector helps as well: a kettle or a door as loud as your voice does not
 - **Start with Relaxed.** If you turn away or drop your voice a lot in the middle of a sentence, the request may end
   too soon.
 - A voice as loud as yours counts as yours.
+- If you say the wake word again while the Echo still listens, the request stays open for what you say next.
+  Said softly, this works mostly with Relaxed: the shorter pauses are often over before the word is recognised, and the
+  Echo then starts a new request instead.
 - Home Assistant's own end (its "Finished speaking detection") still applies: a request never runs longer than
   without the setting.
 - With **Requests and wake words in detail** on, the log says `end of request: heard here (talker -41.2 dBFS, ...)`
@@ -189,12 +197,33 @@ Assistant.
    the button cannot resume it.
 
 **When it works:** Amazon's wake word models listen for "stop" only in the two seconds right after the wake word.
-Say "Alexa, stop" in one go.
+Say "Alexa, stop" in one go, and nothing after it.
 
 - Said with a pause, or with microWakeWord or Home Assistant's wake word (which have no "stop"), a request that is
   just "stop" does the same a moment later, once speech-to-text has written it down.
 - "Alexa, stop the music" said in a quiet room is an ordinary command for Home Assistant.
-- What you say after "stop" still goes to Home Assistant ("Alexa, stop the timer"); a bare "stop" does not.
+- "Alexa, stop the timer" while a timer rings stops the ring. Otherwise what you say after "stop" goes to Home
+  Assistant as a command, and the music plays on.
+
+### Checking that "stop" was said
+
+**Voice › Requests › Check that stop was said alone**, on by default. The models also hear "stop" now and then in
+a command nobody said it in, the German "Alexa" model often ("Alexa, lauter", "Alexa, Licht aus"). Taken for "stop",
+such a command paused the music, or cut a reply and was lost itself. So the Echo checks each "stop" first, by
+itself, without speech-to-text:
+
+- "Stop" is one word: it counts only when your voice ends right after it. If you go on talking, it is a command
+  and goes to Home Assistant. The Echo decides within a second; until then the music stays turned down, as for any
+  request.
+- With the German "Alexa" model the "stop" also has to be a clear one. One the model is unsure of is left to
+  speech-to-text, which stops on a request that is just "stop".
+- A ringing timer stops at once, unchecked.
+
+On test recordings with music the German model paused the music after 3 of 236 commands without "stop" with the
+check (40 without it), and every clear "stop" counted. Switch it off if you would rather have every "stop" count at
+once, false ones included. With **Requests and wake words in detail** on, the log says `stop: the voice ended ...:
+said`, `stop: the voice went on past 750 ms: a request, not a stop`, or `stop: alexa-de-DE scored it ..., under
+0.70: not acted on, the transcript decides`.
 
 ### "Alexa, stop" ends listening
 
@@ -256,8 +285,15 @@ Others talking keep it open: see [When a request ends](#when-a-request-ends).
 
 ### "Alexa, stop" does not stop
 
-Say it in one breath: Amazon's models listen for "stop" only in the two seconds right after the wake word. More in
+Say it in one breath: Amazon's models listen for "stop" only in the two seconds right after the wake word. Then say
+nothing more for a moment: a voice that goes on after "stop" makes it a command
+([Checking that "stop" was said](#checking-that-stop-was-said)). The log says which it was. More in
 ["Alexa, stop"](#alexa-stop).
+
+### Music pauses on a command without "stop"
+
+The wake word model heard "stop" in it. With [Checking that "stop" was said](#checking-that-stop-was-said) on, the
+log tells why it counted; turn on **Requests and wake words in detail** and send the lines with an issue.
 
 ### The wake word is not heard, or the Echo wakes by itself
 
