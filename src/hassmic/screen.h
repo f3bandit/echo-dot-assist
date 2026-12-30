@@ -60,7 +60,7 @@ int  screen_timers_on(int set);
 void screen_timers_changed(void);
 int  screen_keep_on(void);
 
-/* The idle screen: screen_sleep_min, "Screen sleeps after" (minutes, 0 never; stock's 5 by default, ring_band.c's
+/* The idle screen: screen_sleep_min, "Screen sleeps after" (minutes, 0 never, the default here: the screen saver takes over; stock's 5, ring_band.c's
  * timeout), and screen_clock, "Clock when idle": once that timeout is up, the time and date across the screen in place
  * of the screen going dark (the UI's face.c keeps the time; a touch wakes the face).  -1 where there is no screen;
  * set < 0 reads.  screen_saver: the clock is on and the UI says its face is in front (no app, music page, drawer or
