@@ -10,7 +10,7 @@ ESPHome API:
   - "<wake word>, stop" to a ringing timer is never shown, and takes what showed away
   - running timers as "tl" from Home Assistant's started and updated events (left, length, paused, the name or the
     length for one without), cancelled and finished ones gone; ringing ones as the face has them ("timers")
-  - the screen held on (a day's timeout) while a timer runs or rings, not for a paused one, back to 5 min after
+  - the screen held on (a day's timeout) while a timer runs or rings, not for a paused one, back to the timeout after
   - the UI's "words clear" (tapped away) clears them in hassmic; its "timer stop" stops a ring; its "timers hide" lets
     the screen sleep until the timers change
   - the screen saver: "Screen sleeps after" and "Clock when idle" told as "ck"; with the clock on and the UI's
@@ -50,6 +50,7 @@ def lines(path=None):
 
 
 def since(n): return lines()[n:]
+NEVER = 2147483                                                  # INT_MAX ms, as the log words it in s
 def sleeps(e): return ([int(x) for x in re.findall(r"band: the screen sleeps after (\d+) s", e.log())] or [None])[-1]
 def last(prefix, ls=None): return ([l for l in (ls if ls is not None else lines()) if l.startswith(prefix)] or [None])[-1]
 
@@ -140,6 +141,11 @@ async def main(e):
     await asyncio.sleep(0.5)
     check(not any(l.startswith("wh stop") or l.startswith("wh Stop") for l in since(n)), "the \"stop\" that ended it is not shown")
 
+    # the timer checks below count against a timeout of 5 min (the default is 0: never dark, the screen saver takes over)
+    check(sleeps(e) == NEVER, f"never dark by default: sleeps after {sleeps(e)} s")
+    e.page.set(screen_sleep_minutes=5)
+    check(await until(lambda: sleeps(e) == 300, 5), f"5 min set: sleeps after {sleeps(e)} s")
+
     # running timers: what is left, the length, paused or not; the name, or the length for one without
     n = len(lines())
     cli.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_STARTED, "t2", "pizza", 600, 600, True)
@@ -169,7 +175,7 @@ async def main(e):
     check(await until(lambda: (last("tl ") or "").startswith("tl 0 "), 5), f"cancelled and finished: gone: {last('tl ')}")
     cli.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_CANCELLED, "t3", "", 300, 0, False)
     check(await until(lambda: last("timers ") == "timers ", 5), f"its ring gone with it: {last('timers ')}")
-    check(await until(lambda: sleeps(e) == 300, 5), f"none left: stock's 5 min again: sleeps after {sleeps(e)} s")
+    check(await until(lambda: sleeps(e) == 300, 5), f"none left: the 5 min again: sleeps after {sleeps(e)} s")
     tls = [l for l in since(n) if l.startswith("tl ")]
     check(len(tls) <= 8, f"told on a change only, not every second: {len(tls)} lines")
 
@@ -194,8 +200,7 @@ async def main(e):
     # the screen saver: "Screen sleeps after" and "Clock when idle", told as "ck"; the clock on and our own screen in
     # front (the UI's "front"): the screen stays on, the UI counts the timeout and shows the clock; an app in front:
     # dark after the timeout as before; 0 minutes: never either way
-    NEVER = 2147483                                              # INT_MAX ms, as the log words it in s
-    check(last("ck ") == "ck 0 5" and sleeps(e) == 300, f"off and 5 min by default: {last('ck ')}, sleeps after {sleeps(e)} s")
+    check(last("ck ") == "ck 0 5" and sleeps(e) == 300, f"off and the 5 min set above: {last('ck ')}, sleeps after {sleeps(e)} s")
     e.page.set(screen_sleep_minutes=2)
     check(await until(lambda: last("ck ") == "ck 0 2" and sleeps(e) == 120, 5), f"2 min: {last('ck ')}, sleeps after {sleeps(e)} s")
     e.page.set(screen_clock="on")
