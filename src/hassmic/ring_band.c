@@ -745,6 +745,7 @@ static void *band_thread(void *arg)
     int eased_live = 0;                             /* the last frame was drawn on the grid (moving): dt is real */
     long long listen_at = -1;                       /* the listening pattern loud was last reset for */
     int moved = 0, motion_held = 0;                 /* Wi-Fi motion (screen_motion): as last read, holding the screen on */
+    long long start_at = 0; int start_woke = 0;     /* the start's dark screen woken once (below) */
     int failed = -1;                                /* the rows no renderer came up for (fails), tried again at retry_at */
     for (;;) {
         pthread_mutex_lock(&lock);
@@ -763,6 +764,15 @@ static void *band_thread(void *arg)
                maybe an hour ago under the clock, and would put the screen out at once: from now.  Only while it is on
                (asked first): a screen put out from the drawer stays out, whatever userActivity does to a dark one */
             if (t != timeout && timeout == NEVER_MS && screen_interactive() == 1) screen_activity();
+            /* the first time, with a screen that never sleeps (0, or the screen saver's): the start may have found it
+               dark.  The setup's ANDROID_SETTINGS put stock's 5 min back before hassmic starts, and PowerManager, its
+               last activity hours ago under ours, put the screen out at once (athena, an update, 2026-12-30): nothing
+               would wake it again.  Not one put out from the drawer (screen_slept) */
+            if (!start_at) start_at = now;               /* (looked at for 20 s: PowerManager may be a moment late) */
+            if (!start_woke && t == NEVER_MS && now - start_at < 20000 && screen_interactive() == 0 && !screen_slept()) {
+                LOGT(LOG_LIGHTS, "band: the screen never sleeps, and the start found it dark: on again\n");
+                last_wake = now; screen_wake(); start_woke = 1;
+            }
             if (t != timeout) { timeout = t; screen_timeout(t); }
             /* Wi-Fi motion (screen.h): a dark screen woken as it starts, and while it lasts activity every 10 s, so the
                timeout counts from its end (the sensor's own 30 s after the last movement); never in Do not disturb.
