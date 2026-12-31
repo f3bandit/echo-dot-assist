@@ -339,7 +339,7 @@ static const struct setting table[NSET] = {
     [MUSIC_PLAYER] = { "music_player", "Music player", "Music", NULL, S_CHOICE, 0, 0, 1, 0 },
     [OTO_PROFILE] = { "otogakure_profile", "Otogakure profile", "Music", NULL, S_CHOICE, 0, 0, 1, 0 },
     /* web.c: browsers on the Echo's own network let in without the button (the Home Assistant "Visit" link straight
-     * to the page).  Off by default; not exported (each Echo's owner decides it there); no entity */
+     * to the page).  On by default (web.c trust_lan); not exported (each Echo's owner decides it there); no entity */
     [WEB_TRUST]   = { "web_trust_lan", "Trusted network", "System", NULL, S_BOOL, 0, 1, 0, 0 },
     /* the screen's timeout in place of stock's 5 min (mic off and Do not disturb: 1 min at most); 0 never: ring_band.c
      * sets it, or with the clock on over our own screen, the UI counts it */

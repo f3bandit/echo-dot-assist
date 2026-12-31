@@ -80,7 +80,7 @@ static void save_player(void)
  * Otogakure's rooms */
 static void read_dash(void)
 {
-    const char *path = getenv("HMUI_DASH"); char l[600];
+    const char *path = getenv("HMUI_DASH"); char l[640];   /* (web.c dash_check: lines of up to 600) */
     FILE *f = fopen(path ? path : "/data/local/hassmic/dash.conf", "r");
     nchoice = 0;
     snprintf(choice_buf[nchoice], sizeof choice_buf[0], "%s", PLAYER_MA); choice_ptr[nchoice] = choice_buf[nchoice]; nchoice++;

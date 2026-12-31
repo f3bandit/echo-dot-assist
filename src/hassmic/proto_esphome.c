@@ -2868,7 +2868,8 @@ static void home_state(const char *attr, const char *v)
  * keyed link as zone.home is (no permission needed), every change relayed to the UI; and the actions its tiles run,
  * as HomeassistantActionRequest, which Home Assistant runs only where the device may perform actions.  Lock held */
 #define HAW_MAX 256
-static struct { char ent[96], attr[48], val[300]; int have; } haw[HAW_MAX];   /* have: a value came on this link */
+static struct { char ent[96], attr[48], val[300]; int have, owners, wanted; } haw[HAW_MAX];   /* have: a value came on this link;
+                                         owners: who watch it (ha_link.h HAW_*); wanted: said again since its owner's begin */
 static int nhaw;
 
 static int haw_find(const char *ent, const char *attr)
@@ -2900,7 +2901,27 @@ static void haw_subscribe(int c, int from)
     }
 }
 
-int esphome_ha_watch(const char *list)
+/* let go of what nobody watches: the array closed up (an index is no subscription's: haw_subscribe goes by from) */
+static int haw_prune(void)
+{
+    int k = 0, gone = 0;
+    for (int i = 0; i < nhaw; i++) { if (haw[i].owners) { if (k != i) haw[k] = haw[i]; k++; } else gone++; }
+    nhaw = k;
+    return gone;
+}
+
+void esphome_ha_watch_begin(int owner) { for (int i = 0; i < nhaw; i++) if (haw[i].owners & owner) haw[i].wanted &= ~owner; }
+
+void esphome_ha_watch_end(int owner)
+{
+    for (int i = 0; i < nhaw; i++) if ((haw[i].owners & owner) && !(haw[i].wanted & owner)) haw[i].owners &= ~owner;
+    int gone = haw_prune();
+    if (gone) fprintf(stderr, "screen: %d of Home Assistant's values no longer watched (%d still)\n", gone, nhaw);
+}
+
+int esphome_ha_watch(const char *list) { return esphome_ha_watch_for(HAW_SCREEN, list); }
+
+int esphome_ha_watch_for(int owner, const char *list)
 {
     int old = nhaw, added = 0, n = 0;
     char ent[96], attr[48];
@@ -2914,8 +2935,10 @@ int esphome_ha_watch(const char *list)
             memcpy(ent, p, el); ent[el] = 0; memcpy(attr, colon ? colon + 1 : "", al); attr[al] = 0;
             n++;
             int i = haw_find(ent, attr);
-            if (i >= 0) { if (haw[i].have) screen_ha_state(ent, attr, haw[i].val); }    /* known: what it was, again */
-            else if (nhaw < HAW_MAX) { snprintf(haw[nhaw].ent, sizeof haw[0].ent, "%s", ent); snprintf(haw[nhaw].attr, sizeof haw[0].attr, "%s", attr); haw[nhaw].have = 0; nhaw++; added++; }
+            if (i >= 0) { haw[i].owners |= owner; haw[i].wanted |= owner; if (haw[i].have) screen_ha_state(ent, attr, haw[i].val); }   /* known: what it was, again */
+            else if (nhaw == HAW_MAX) { static int said; if (!said++) fprintf(stderr, "screen: no room to watch %s (%d values watched already)\n", ent, HAW_MAX); }
+            else { snprintf(haw[nhaw].ent, sizeof haw[0].ent, "%s", ent); snprintf(haw[nhaw].attr, sizeof haw[0].attr, "%s", attr);
+                   haw[nhaw].have = 0; haw[nhaw].owners = haw[nhaw].wanted = owner; nhaw++; added++; }
         }
         p += l;
     }

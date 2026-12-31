@@ -136,17 +136,23 @@ static void *worker(void *arg)
         char e[96], pic[600]; unsigned gen = art_gen;
         snprintf(e, sizeof e, "%s", ent); snprintf(pic, sizeof pic, "%s", art_for);
         pthread_mutex_unlock(&lk);
-        if (w && e[0]) {
+        if (w) {                                        /* this player's list (none: the last one's let go) */
             static const char *const attrs[] = { "", "media_title", "media_artist", "media_album_name", "entity_picture", "media_position",
                 "media_position_updated_at", "media_duration", "volume_level", "is_volume_muted", "shuffle", "repeat",
                 "supported_features", "source_list", "friendly_name" };
-            char list[1400]; size_t k = 0;
-            for (size_t i = 0; i < sizeof attrs / sizeof attrs[0]; i++)
+            char list[1400]; size_t k = 0; list[0] = 0;
+            for (size_t i = 0; e[0] && i < sizeof attrs / sizeof attrs[0]; i++)
                 k += (size_t)snprintf(list + k, sizeof list - k, "%s%s%s%s", k ? " " : "", e, attrs[i][0] ? ":" : "", attrs[i]);
-            pthread_mutex_lock(&core_lock); esphome_ha_watch(list); pthread_mutex_unlock(&core_lock);
+            pthread_mutex_lock(&core_lock);
+            esphome_ha_watch_begin(HAW_MUSIC); if (list[0]) esphome_ha_watch_for(HAW_MUSIC, list); esphome_ha_watch_end(HAW_MUSIC);
+            pthread_mutex_unlock(&core_lock);
         }
         if (a) {
-            if (!pic[0]) { screen_music_feed_art(NULL, 0); continue; }
+            if (!pic[0]) {                              /* none: no cover, if this player is still the one asked */
+                pthread_mutex_lock(&lk); int still = gen == art_gen && ent[0]; pthread_mutex_unlock(&lk);
+                if (still) screen_music_feed_art(NULL, 0);
+                continue;
+            }
             char url[800];
             if (!strncmp(pic, "http://", 7) || !strncmp(pic, "https://", 8)) snprintf(url, sizeof url, "%s", pic);
             else if (musicsrc_ha_url()[0]) snprintf(url, sizeof url, "%s%s", musicsrc_ha_url(), pic);
@@ -173,7 +179,7 @@ static void ha_select(const char *p)
 {
     pthread_mutex_lock(&lk);
     if (!started) { pthread_t t; if (!pthread_create(&t, NULL, worker, NULL)) { pthread_detach(t); started = 1; } }
-    if (!p) { ent[0] = 0; memset(&st, 0, sizeof st); pthread_mutex_unlock(&lk); return; }
+    if (!p) { ent[0] = 0; memset(&st, 0, sizeof st); art_gen++; watch_req = 1; pthread_cond_signal(&cv); pthread_mutex_unlock(&lk); return; }   /* (a cover on its way: not shown; its watches let go) */
     if (strcmp(ent, p)) { memset(&st, 0, sizeof st); snprintf(ent, sizeof ent, "%s", p); watch_req = 1; }
     else { tell(); if (!st.pic[0]) watch_req = 1; }            /* (again, a UI started anew: what it has, now) */
     art_req = 1; snprintf(art_for, sizeof art_for, "%s", st.pic); art_gen++;

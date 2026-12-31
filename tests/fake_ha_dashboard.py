@@ -142,6 +142,21 @@ async def main():
         check(("switch.kitchen_light", "", "off") in tail and ("sensor.air_gradient_co2", "unit_of_measurement", "ppm") in tail,
               "the list again: the values hassmic has, sent at once")
 
+        # 3b. the whole list again ("hw0" .. "hw."): what it no longer names is let go, asked for again once it is back
+        say("hw0", "hw switch.kitchen_light", "hw.")
+        ok = await until(lambda: any("no longer watched" in l for l in errlog))
+        check(ok, "the dashboard's list again, shorter: what it dropped is let go")
+        n1 = len(hs())
+        ha.send("switch.desk_light", "", "on"); ha.send("switch.kitchen_light", "", "on")
+        await until(lambda: ("switch.kitchen_light", "", "on") in hs()[n1:])
+        await asyncio.sleep(0.3)
+        check(("switch.kitchen_light", "", "on") in hs()[n1:] and not any(e == "switch.desk_light" for e, _, _ in hs()[n1:]),
+              "a value let go no longer reaches the UI, one kept does")
+        k = ha.subs.count(("sensor.air_gradient_co2", ""))
+        say("hw0", "hw switch.kitchen_light sensor.air_gradient_co2 sensor.air_gradient_co2:unit_of_measurement", "hw.")
+        await until(lambda: ha.subs.count(("sensor.air_gradient_co2", "")) > k)
+        check(ha.subs.count(("sensor.air_gradient_co2", "")) > k, "back on the list: asked for again")
+
         # 4. actions
         say("hc homeassistant.toggle\tentity_id=switch.kitchen_light")
         say("hc timer.start\tentity_id=timer.coffee_timer\tduration=0:10:00")
@@ -224,7 +239,7 @@ async def main():
         await ha.cli.disconnect(); await asyncio.sleep(0.5)
         ha2 = HA(key); await ha2.connect()
         await until(lambda: len(ha2.subs) >= 8)
-        check({s for s in ha2.subs if s[0] != "zone.home"} >= want | {("switch.desk_light", "")}, "a new link: every watch subscribed again")
+        check({s for s in ha2.subs if s[0] != "zone.home"} >= want and ("switch.desk_light", "") not in ha2.subs, "a new link: every watch subscribed again, none of those let go")
         await ha2.cli.disconnect(); await asyncio.sleep(0.5)
         say("hc homeassistant.toggle\tentity_id=switch.kitchen_light")
         await until(lambda: any("not run: no keyed link takes actions" in l for l in errlog), 3)

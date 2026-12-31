@@ -24,7 +24,7 @@ What changed for people using the Echo, newest first. Details and measurements a
   [Otogakure](docs/wiki/Echo-Show-music.md#otogakure), your NAS's music on a Sonos room, with its queue, albums,
   artists, playlists and search (**Music & Bluetooth › Otogakure › Connect…**). Developers can add a player:
   [music-sources.md](docs/music-sources.md).
-- **Trusted network** (**System › Trusted network**, off by default): browsers on the Echo's own network open the
+- **Trusted network** (**System › Trusted network**, on by default): browsers on the Echo's own network open the
   settings page without the button, so Home Assistant's **Visit** link goes straight to it.
 - **Help floats**: a setting's ⓘ on the settings page shows its explanation over the page (hover, or tap to keep it).
 - **Next timer name** and **Next timer length** read `none` and 0 while no timer runs, instead of Unknown.

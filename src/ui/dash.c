@@ -132,7 +132,7 @@ static void load(void)
     const char *path = getenv("HMUI_DASH");
     FILE *f = fopen(path ? path : "/data/local/hassmic/dash.conf", "r");
     if (!f) return;
-    char l[512]; struct dview *v = NULL;
+    char l[640]; struct dview *v = NULL;              /* (web.c dash_check: lines of up to 600) */
     while (fgets(l, sizeof l, f)) {
         l[strcspn(l, "\r\n")] = 0;
         if (!l[0] || l[0] == '#') continue;
@@ -214,6 +214,7 @@ static void load(void)
 static void ask(struct scene *s)
 {
     char l[520]; size_t n = 0;
+    send(s, "hw0");                                     /* (the whole list: what is no longer on it is let go, "hw.") */
     #define ADD(fmt, ...) do { char w[160]; int k = snprintf(w, sizeof w, fmt, __VA_ARGS__); \
         if (n + (size_t)k + 2 > 500) { send(s, "hw %s", l); n = 0; } \
         n += (size_t)snprintf(l + n, sizeof l - n, "%s%s", n ? " " : "", w); } while (0)
@@ -231,6 +232,7 @@ static void ask(struct scene *s)
                                                  ADD("%s:volume_level", id); ADD("%s:is_volume_muted", id); }
     }
     if (n) send(s, "hw %s", l);
+    send(s, "hw.");
     #undef ADD
 }
 
@@ -1227,13 +1229,14 @@ int dash_act(struct scene *s, int a, int arg, int ev)
         if (arg == 1 && D.timer_h < 23) D.timer_h++;
         if (arg == 2) { D.timer_m -= 5; if (D.timer_m < 0) { D.timer_m = D.timer_h ? 55 : 0; if (D.timer_h) D.timer_h--; } }
         if (arg == 3) { D.timer_m += 5; if (D.timer_m > 55) { D.timer_m = 0; if (D.timer_h < 23) D.timer_h++; } }
+        if (!D.timer_h && D.timer_m < 5) D.timer_m = 5;        /* (5 minutes at least: no timer of no length) */
         return 1;
     }
     if (a == A_D_SHEET) {
         int vi = D.sheet_item / DI, ii = D.sheet_item % DI;
         if (arg == 1 && vi < D.nv && ii < D.v[vi].n) {
             struct ditem *it = &D.v[vi].it[ii]; char d[32]; domain(it->entity, d, sizeof d);
-            if (D.sheet == SH_TIMER) { char x[40]; snprintf(x, sizeof x, "duration=%d:%02d:00", D.timer_h, D.timer_m); run(s, it, "timer.start", x); }
+            if (D.sheet == SH_TIMER && (D.timer_h || D.timer_m)) { char x[40]; snprintf(x, sizeof x, "duration=%d:%02d:00", D.timer_h, D.timer_m); run(s, it, "timer.start", x); }
             else if (D.sheet == SH_CONFIRM) run(s, it, eq(d, "timer") ? "timer.cancel" : eq(d, "vacuum") ? "vacuum.start" : "button.press", NULL);
         }
         D.sheet = SH_NONE;
@@ -1248,7 +1251,8 @@ int dash_act(struct scene *s, int a, int arg, int ev)
     if (eq(v->card, "controls")) { run(s, it, "homeassistant.toggle", NULL); return 1; }
     if (eq(d, "timer") && eq(e->state, "idle")) {               /* the time asked for, its last duration to start from */
         long long sec = parse_hms(e->dur); if (sec <= 0) sec = 600;
-        D.timer_h = (int)(sec / 3600); D.timer_m = (int)(sec % 3600 / 60);
+        D.timer_h = (int)(sec / 3600); D.timer_m = (int)(sec % 3600 / 60 / 5 * 5);   /* (the picker's 5 minute steps) */
+        if (!D.timer_h && D.timer_m < 5) D.timer_m = 5;
         D.sheet = SH_TIMER; return 1;
     }
     if (eq(d, "timer") || eq(d, "vacuum") || eq(d, "button")) { D.sheet = SH_CONFIRM; return 1; }

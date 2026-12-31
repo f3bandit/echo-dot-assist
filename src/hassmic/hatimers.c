@@ -64,7 +64,7 @@ static void *watch(void *arg)
     const char *dp = getenv("HMUI_DASH");
     FILE *f = fopen(dp ? dp : "/data/local/hassmic/dash.conf", "r");
     if (!f) return NULL;
-    char l[600], list[4096]; size_t k = 0; list[0] = 0;
+    char l[640], list[4096];                            /* (web.c dash_check: lines of up to 600) */ size_t k = 0; list[0] = 0;
     pthread_mutex_lock(&core_lock);
     nht = 0;                                            /* (read again: the dashboard changed) */
     while (fgets(l, sizeof l, f) && nht < NHT) {
@@ -81,7 +81,9 @@ static void *watch(void *arg)
         if (k > sizeof list - 400) break;
     }
     fclose(f);
-    if (nht) esphome_ha_watch(list);                    /* (no link yet: watched from its first) */
+    esphome_ha_watch_begin(HAW_TIMERS);                 /* (its whole list: timers taken off the dashboard let go) */
+    if (nht) esphome_ha_watch_for(HAW_TIMERS, list);    /* (no link yet: watched from its first) */
+    esphome_ha_watch_end(HAW_TIMERS);
     pthread_mutex_unlock(&core_lock);
     if (nht) fprintf(stderr, "timers: following %d of Home Assistant's timers for Next timer\n", nht);
     return NULL;

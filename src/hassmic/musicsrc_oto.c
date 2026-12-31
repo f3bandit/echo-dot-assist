@@ -21,6 +21,7 @@
 #include "http.h"
 #include "https.h"
 #include "json.h"
+#include "monocond.h"
 #include "screen.h"
 #include "statefile.h"
 #include <pthread.h>
@@ -41,7 +42,8 @@
 #define NQ       64
 
 static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t watch_cv = PTHREAD_COND_INITIALIZER, job_cv = PTHREAD_COND_INITIALIZER;
+MONO_COND(watch_cv)                                 /* (its retry waits a length of time: monocond.h) */
+static pthread_cond_t job_cv = PTHREAD_COND_INITIALIZER;
 
 /* (lk) the connection, what Otogakure said of itself, and the room this Echo plays from */
 static char url[260], token[600];
@@ -283,7 +285,7 @@ static int refresh_status(void)
     }
     struct json j = { 0 }; int changed = 0;
     if (!json_parse(&j, body, strlen(body))) {
-        char r[NROOM][96]; int nr = 0, np = 0; char p[NPROF][64];
+        char r[NROOM][96] = { { 0 } }; int nr = 0, np = 0; char p[NPROF][64] = { { 0 } };   /* (zeroed: compared whole below) */
         int ra = json_get(&j, 0, "rooms"), pa = json_get(&j, 0, "profiles");
         if (json_type(&j, ra) == J_ARR) JSON_EACH(&j, ra, k) if (nr < NROOM) {
             int t = json_type(&j, k) == J_OBJ ? json_get(&j, k, "name") : k;
@@ -324,7 +326,7 @@ static void *watcher(void *arg)
         stop_poll = 0;
         if (ostate == O_OFF) set_state(O_CONNECTING, "");
         pthread_mutex_unlock(&lk);
-        long long now = (long long)time(NULL);
+        struct timespec mt; clock_gettime(CLOCK_MONOTONIC, &mt); long long now = (long long)mt.tv_sec;
         if (!status_at || now - status_at > 600) { if (!refresh_status()) status_at = now; }
         char path[400], e[300]; enc(e, sizeof e, r);
         snprintf(path, sizeof path, "/api/now?room=%s%s%s&wait=%d", e, since[0] ? "&since=" : "", since, since[0] ? 25 : 0);
@@ -346,7 +348,7 @@ static void *watcher(void *arg)
         set_state(status == 401 || status == 403 ? O_AUTH : O_ERROR, w);
         if (++fails == 2) { st.have = 0; screen_music_feed_gone(); }
         fprintf(stderr, "otogakure: now playing: %s\n", w);
-        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_sec += fails < 3 ? 5 : 30;
+        struct timespec ts = mono_in(fails < 3 ? 5000 : 30000);
         pthread_cond_timedwait(&watch_cv, &lk, &ts);           /* (a new connection or room wakes it) */
         pthread_mutex_unlock(&lk); free(body);
     }

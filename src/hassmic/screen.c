@@ -642,6 +642,11 @@ static void command(char *l)
         }
         settings_list();
     }
+    else if (!strcmp(l, "hw0") || !strcmp(l, "hw.")) {          /* the dashboard's whole list: begins, ends (ha_link.h) */
+        pthread_mutex_lock(&core_lock);
+        if (l[2] == '0') esphome_ha_watch_begin(HAW_SCREEN); else esphome_ha_watch_end(HAW_SCREEN);
+        pthread_mutex_unlock(&core_lock);
+    }
     else if (!strncmp(l, "hw ", 3) || !strncmp(l, "hc ", 3)) {    /* the dashboard: watch values, run an action (ha_link.h) */
         pthread_mutex_lock(&core_lock);
         if (l[1] == 'w') esphome_ha_watch(l + 3);

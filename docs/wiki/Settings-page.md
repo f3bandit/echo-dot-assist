@@ -57,7 +57,7 @@ There is no password. Someone at the Echo approves your browser by pressing its 
 
 - **On an Echo Show**, which has no action button, press both volume keys together, briefly. (Held for 2 seconds,
   they pair the Echo with your other Echos instead.)
-- **Trusted network** (**System › Trusted network**, off by default): a browser on the Echo's own network (an address
+- **Trusted network** (**System › Trusted network**, on by default): a browser on the Echo's own network (an address
   that differs from the Echo's only in its last number) goes straight to the page, with no button press. Home
   Assistant's **Visit** link then opens the page at once. Each such browser is still listed under **Approved
   browsers**, marked "trusted network", and can be revoked there. With it on, anyone on your network, guests'
